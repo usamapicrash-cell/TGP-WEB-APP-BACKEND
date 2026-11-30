@@ -342,6 +342,7 @@ class SmsCommunicationController extends Controller
             "action"      => "connect",
             "from"        => $fromNumber,
             "timeout"     => 20,
+            "ringbackTone" => config('services.vonage.ringback_tone_url'),
             "eventType"   => "synchronous",
             "eventMethod" => "POST",
             "eventUrl"    => [url('/api/communications/vonage/connect-fallback')],

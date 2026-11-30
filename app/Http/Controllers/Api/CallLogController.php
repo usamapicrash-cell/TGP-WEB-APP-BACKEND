@@ -42,25 +42,75 @@ class CallLogController extends Controller
 
     public function markEnded(Request $request): JsonResponse
     {
-        $request->validate(['phone' => 'required']);
-        $digits = preg_replace('/\D/', '', $request->input('phone'));
-        $last10 = substr($digits, -10);
+        $request->validate(['phone' => 'nullable|string', 'conversation_uuid' => 'nullable|string']);
 
-        // Sabse recent, abhi tak "open" (ended_at null) outbound log dhoondo is number ke liye
-        $log = \App\Models\CallLog::where('phone_number', 'like', "%{$last10}")
-            ->whereNull('ended_at')
-            ->where('direction', 'outbound')
-            ->orderBy('created_at', 'desc')
-            ->first();
+        $query = \App\Models\CallLog::whereNull('ended_at');
+
+        if ($request->filled('conversation_uuid')) {
+            $query->where('conversation_uuid', $request->input('conversation_uuid'));
+        } elseif ($request->filled('phone')) {
+            $digits = preg_replace('/\D/', '', $request->input('phone'));
+            $last10 = substr($digits, -10);
+            $query->where('phone_number', 'like', "%{$last10}");
+        } else {
+            return response()->json(['success' => false, 'message' => 'Missing identifier'], 422);
+        }
+
+        $log = $query->orderBy('created_at', 'desc')->first();
 
         if ($log) {
             $log->ended_at = now();
             if (in_array($log->status, ['ringing', 'started'])) {
-                $log->status = 'no-answer'; // kabhi answer hi nahi hua
+                $log->status = 'cancelled';
             } elseif ($log->answered_at) {
-                $log->duration = now()->diffInSeconds($log->answered_at);
+                $log->duration = (int) abs($log->answered_at->diffInSeconds($log->ended_at));
             }
             $log->save();
+
+            // Agar conversation_uuid hai to Vonage API se bhi call/leg end karne ki koshish karein
+            if ($log->conversation_uuid) {
+                try {
+                    $applicationId  = config('services.vonage.application_id');
+                    $privateKeyPath = base_path(config('services.vonage.private_key'));
+                    if ($applicationId && file_exists($privateKeyPath)) {
+                        $privateKey = file_get_contents($privateKeyPath);
+                        $header = ['alg' => 'RS256', 'typ' => 'JWT'];
+                        $payload = [
+                            'iat' => time(),
+                            'exp' => time() + 300,
+                            'jti' => bin2hex(random_bytes(16)),
+                            'application_id' => $applicationId,
+                        ];
+                        $b64H = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode(json_encode($header)));
+                        $b64P = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode(json_encode($payload)));
+                        $data = $b64H . '.' . $b64P;
+                        openssl_sign($data, $sig, $privateKey, OPENSSL_ALGO_SHA256);
+                        $jwt = $data . '.' . str_replace(['+', '/', '='], ['-', '_', ''], base64_encode($sig));
+
+                        // Active calls list le kar is conversation ki legs terminate karein
+                        $callsRes = \Illuminate\Support\Facades\Http::withOptions(['verify' => false])
+                            ->withToken($jwt)
+                            ->get('https://api.nexmo.com/v1/calls', [
+                                'conversation_uuid' => $log->conversation_uuid
+                            ]);
+
+                        if ($callsRes->successful()) {
+                            $embeddedCalls = $callsRes->json('_embedded.calls') ?? [];
+                            foreach ($embeddedCalls as $c) {
+                                if (!empty($c['uuid']) && in_array($c['status'] ?? '', ['started', 'ringing', 'answered'])) {
+                                    \Illuminate\Support\Facades\Http::withOptions(['verify' => false])
+                                        ->withToken($jwt)
+                                        ->put("https://api.nexmo.com/v1/calls/{$c['uuid']}", [
+                                            'action' => 'hangup'
+                                        ]);
+                                }
+                            }
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    \Log::warning('Vonage force hangup failed: ' . $e->getMessage());
+                }
+            }
         }
 
         return response()->json(['success' => true]);
