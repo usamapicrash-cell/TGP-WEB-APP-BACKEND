@@ -65,4 +65,26 @@ class CallLogController extends Controller
 
         return response()->json(['success' => true]);
     }
+
+    public function missedCalls(): JsonResponse
+    {
+        $missed = CallLog::where('direction', 'inbound')
+            ->whereIn('status', ['missed', 'voicemail', 'no-answer', 'no_answer', 'timeout', 'failed', 'unanswered', 'busy'])
+            ->orderBy('created_at', 'desc')
+            ->limit(30)
+            ->get();
+
+        $unreadCount = $missed->where('is_seen', false)->count();
+
+        return response()->json([
+            'unread_count' => $unreadCount,
+            'data'         => $missed,
+        ]);
+    }
+
+    public function markAllSeen(): JsonResponse
+    {
+        CallLog::where('is_seen', false)->update(['is_seen' => true]);
+        return response()->json(['success' => true]);
+    }
 }

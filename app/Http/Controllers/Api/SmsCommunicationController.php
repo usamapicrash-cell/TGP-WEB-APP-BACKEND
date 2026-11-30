@@ -331,21 +331,25 @@ class SmsCommunicationController extends Controller
         \App\Models\CallLog::create([
             'conversation_uuid' => $conversationUuid,
             'phone_number'      => $fromNumber,
-            'client_name'        => \App\Http\Controllers\Api\CallLogController::resolveClientName($fromNumber),
-            'direction'          => 'inbound',
-            'status'             => 'started',
-            'started_at'         => now(),
+            'client_name'       => \App\Http\Controllers\Api\CallLogController::resolveClientName($fromNumber),
+            'direction'         => 'inbound',
+            'status'            => 'started',
+            'started_at'        => now(),
+            'is_seen'           => false, // 👈 default unseen rakhein jab tak answer na ho
         ]);
 
-        // MUST USE type: app TO ROUTE CALL TO REACT WEB SDK USER
         return response()->json([
             [
-                "action"   => "connect",
-                "from"     => $fromNumber,
-                "endpoint" => [
+                "action"      => "connect",
+                "from"        => $fromNumber,
+                "timeout"     => 20, // 20 sec ring karega, portal band ho to foran fallback hit hoga
+                "eventType"   => "synchronous",
+                "eventMethod" => "POST",
+                "eventUrl"    => [url('/api/communications/vonage/connect-fallback')],
+                "endpoint"    => [
                     [
                         "type" => "app",
-                        "user" => "tgp_portal_user" // Apka WebSDK client user identity
+                        "user" => "tgp_portal_user"
                     ]
                 ]
             ]
@@ -378,6 +382,7 @@ class SmsCommunicationController extends Controller
             
             if ($status === 'answered' && !$log->answered_at) {
                 $log->answered_at = now();
+                $log->is_seen = true; // 👈 call utha li gayi to missed nahi rahi
             }
 
             if (in_array($status, $endStates)) {
@@ -405,5 +410,154 @@ class SmsCommunicationController extends Controller
         }
 
         return response()->json([], 200);
+    }
+
+
+
+    // 1. Helper: Admin JWT generate karne ke liye (recording download & voicemail drop ke liye)
+    private function generateAdminJwt(): string
+    {
+        $applicationId  = config('services.vonage.application_id');
+        $privateKeyPath = base_path(config('services.vonage.private_key'));
+        $privateKey     = file_get_contents($privateKeyPath);
+
+        $header  = ['alg' => 'RS256', 'typ' => 'JWT'];
+        $payload = [
+            'iat'            => time(),
+            'exp'            => time() + 3600,
+            'jti'            => bin2hex(random_bytes(16)),
+            'application_id' => $applicationId,
+        ];
+
+        $b64Header  = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode(json_encode($header)));
+        $b64Payload = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode(json_encode($payload)));
+        $dataToSign = $b64Header . '.' . $b64Payload;
+
+        openssl_sign($dataToSign, $signature, $privateKey, OPENSSL_ALGO_SHA256);
+        $b64Sig = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode($signature));
+
+        return $dataToSign . '.' . $b64Sig;
+    }
+
+    // 2. Portal band ho ya 20s mein answer na ho -> Voicemail NCCO
+    public function voiceConnectFallback(Request $request)
+    {
+        $status           = strtolower($request->input('status', ''));
+        $conversationUuid = $request->input('conversation_uuid');
+
+        \Log::info('Vonage Connect Fallback Hit', $request->all());
+
+        $missedStates = ['timeout', 'failed', 'rejected', 'busy', 'unanswered', 'no_answer', 'no-answer'];
+
+        if (in_array($status, $missedStates)) {
+            // CallLog ko missed mark karein
+            if ($conversationUuid) {
+                \App\Models\CallLog::where('conversation_uuid', $conversationUuid)->update([
+                    'status'  => 'missed',
+                    'is_seen' => false,
+                ]);
+            }
+
+            return response()->json([
+                [
+                    "action"    => "talk",
+                    "text"      => "Sorry, no one is available to take your call right now. Please leave a message after the beep, and we will get back to you shortly.",
+                    "voiceName" => "Amy"
+                ],
+                [
+                    "action"       => "record",
+                    "beepStart"    => true,
+                    "endOnSilence" => 3,
+                    "endOnKey"     => "#",
+                    "timeOut"      => 60,
+                    "format"       => "mp3",
+                    "eventMethod"  => "POST",
+                    "eventUrl"     => [url('/api/communications/vonage/recording')]
+                ]
+            ]);
+        }
+
+        return response()->json([], 200);
+    }
+
+    // 3. Client voicemail record kar le -> DB mein save karein
+    public function voiceRecordingWebhook(Request $request)
+    {
+        \Log::info('Vonage Voicemail Recording Received', $request->all());
+
+        $conversationUuid = $request->input('conversation_uuid');
+        $recordingUrl     = $request->input('recording_url');
+        $startTime        = $request->input('start_time');
+        $endTime          = $request->input('end_time');
+
+        if (!$conversationUuid || !$recordingUrl) {
+            return response()->json([], 200);
+        }
+
+        $duration = null;
+        if ($startTime && $endTime) {
+            $duration = (int) abs(\Carbon\Carbon::parse($endTime)->diffInSeconds(\Carbon\Carbon::parse($startTime)));
+        }
+
+        $log = \App\Models\CallLog::where('conversation_uuid', $conversationUuid)->first();
+        if ($log) {
+            $log->voicemail_url      = $recordingUrl;
+            $log->voicemail_duration = $duration;
+            $log->status             = 'voicemail';
+            $log->is_seen            = false;
+            $log->save();
+        }
+
+        return response()->json([], 200);
+    }
+
+    // 4. Audio Proxy: Vonage recording URLs ko JWT chahiye hota hai, direct <audio> mein 401 aata hai
+    public function streamVoicemail($id)
+    {
+        $log = \App\Models\CallLog::findOrFail($id);
+
+        if (!$log->voicemail_url) {
+            return response()->json(['error' => 'No voicemail found'], 404);
+        }
+
+        $jwt = $this->generateAdminJwt();
+
+        $response = Http::withOptions(['verify' => false])
+            ->withToken($jwt)
+            ->get($log->voicemail_url);
+
+        if (!$response->successful()) {
+            return response()->json(['error' => 'Failed to fetch voicemail audio'], 502);
+        }
+
+        return response($response->body(), 200)
+            ->header('Content-Type', 'audio/mpeg');
+    }
+
+    // 5. Outbound Voicemail Drop (Portal -> Client ke voicemail par 1-click message chhorna)
+    public function dropOutboundVoicemail(Request $request)
+    {
+        $request->validate([
+            'call_uuid' => 'required|string',
+            'message'   => 'nullable|string'
+        ]);
+
+        $message = $request->input('message')
+            ?? "Hello, this is a message from our team. We tried reaching you regarding your inquiry. Please call us back at your earliest convenience. Thank you.";
+
+        $jwt = $this->generateAdminJwt();
+
+        $response = Http::withOptions(['verify' => false])
+            ->withToken($jwt)
+            ->put("https://api.nexmo.com/v1/calls/{$request->call_uuid}/talk", [
+                'text'       => $message,
+                'voice_name' => 'Amy',
+                'loop'       => 1
+            ]);
+
+        return response()->json([
+            'success' => $response->successful(),
+            'data'    => $response->json()
+        ], $response->status());
     }
 }

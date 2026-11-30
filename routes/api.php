@@ -197,7 +197,11 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/voice-token', [SmsCommunicationController::class, 'getVoiceToken']);
             Route::get('/sms-history', [SmsCommunicationController::class, 'getHistory']);
             Route::post('/send-sms', [SmsCommunicationController::class, 'sendSms']);
-        
+            Route::post('/drop-voicemail', [SmsCommunicationController::class, 'dropOutboundVoicemail']);
+
+            Route::get('/missed-calls', [CallLogController::class, 'missedCalls']);
+            Route::post('/call-logs/mark-seen', [CallLogController::class, 'markAllSeen']);
+            Route::get('/call-logs/{id}/voicemail', [SmsCommunicationController::class, 'streamVoicemail']);
             Route::get('/call-logs', [CallLogController::class, 'index']);        // 👈 naya
             Route::get('/lookup-caller', [CallLogController::class, 'lookupCaller']); // 👈 naya
             Route::post('/call-end', [CallLogController::class, 'markEnded']);
@@ -218,3 +222,6 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/vonage/webhook-sms', [SmsCommunicationController::class, 'handleInboundWebhook']);
 
         Route::post('/communications/create-vonage-user', [SmsCommunicationController::class, 'createVonageUser']);
+
+        Route::post('/communications/vonage/connect-fallback', [SmsCommunicationController::class, 'voiceConnectFallback']);
+        Route::post('/communications/vonage/recording', [SmsCommunicationController::class, 'voiceRecordingWebhook']);
