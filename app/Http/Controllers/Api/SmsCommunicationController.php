@@ -456,7 +456,7 @@ class SmsCommunicationController extends Controller
     // 2. Portal band ho ya 20s mein answer na ho -> Voicemail NCCO
     public function voiceConnectFallback(Request $request)
     {
-        $status = strtolower($request->input('status', ''));
+        $status           = strtolower(trim((string) $request->input('status', '')));
         $conversationUuid = $request->input('conversation_uuid');
 
         \Log::info('Vonage Connect Fallback Hit', $request->all());
@@ -468,10 +468,12 @@ class SmsCommunicationController extends Controller
             'busy',
             'unanswered',
             'no_answer',
-            'no-answer'
+            'no-answer',
+            'cancelled',
+            'canceled',
         ];
 
-        if (!in_array($status, $missedStates)) {
+        if (!in_array($status, $missedStates, true)) {
             return response()->json([], 200);
         }
 
@@ -486,11 +488,16 @@ class SmsCommunicationController extends Controller
                 ]);
         }
 
+        $recordingUrl = url('/api/communications/vonage/recording');
+        if (app()->environment('production') && str_starts_with($recordingUrl, 'http://')) {
+            $recordingUrl = 'https://' . substr($recordingUrl, 7);
+        }
+
         return response()->json([
             [
                 "action"    => "talk",
                 "text"      => "Sorry, no one is available to take your call right now. Please leave a message after the beep, and we will get back to you shortly.",
-                "voiceName" => "Amy"
+                "voiceName" => "Amy",
             ],
             [
                 "action"       => "record",
@@ -500,9 +507,9 @@ class SmsCommunicationController extends Controller
                 "timeOut"      => 60,
                 "format"       => "mp3",
                 "eventMethod"  => "POST",
-                "eventUrl"     => [url('/api/communications/vonage/recording')]
-            ]
-        ]);
+                "eventUrl"     => [$recordingUrl],
+            ],
+        ], 200);
     }
 
     // 3. Client voicemail record kar le -> DB mein save karein
