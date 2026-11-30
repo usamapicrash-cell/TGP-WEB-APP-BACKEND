@@ -282,87 +282,112 @@ class SmsCommunicationController extends Controller
     }
 
 
-    public function voiceAnswerWebhook(Request $request) {
-        \Log::info('Vonage Answer Webhook Hit', $request->all());
+    public function voiceAnswerWebhook(Request $request)
+{
+    \Log::info('Vonage Answer Webhook Hit', $request->all());
 
-        $fromNumber = $request->input('from'); // Customer ka number (e.g. 15419085782)
-        $toNumber   = $request->input('to');   // Vonage virtual number (13159071112)
-        
-        $customDataRaw = $request->input('custom_data');
-        $customData    = is_string($customDataRaw) ? json_decode($customDataRaw, true) : $customDataRaw;
-        $agentUserId   = $customData['user_id'] ?? null;
-        $conversationUuid = $request->input('conversation_uuid');
+    $fromNumber       = $request->input('from'); // Customer ka number (e.g. 15419085782)
+    $toNumber         = $request->input('to');   // Vonage virtual number (13159071112)
+    $conversationUuid = $request->input('conversation_uuid');
 
-        // -------------------------------------------------------------
-        // CASE 1: OUTBOUND CALL (React App -> External Phone Number)
-        // -------------------------------------------------------------
-        if (!empty($customData['number'])) {
-            $destinationNumber = $customData['number'];
+    $customDataRaw = $request->input('custom_data');
+    $customData    = is_string($customDataRaw) ? json_decode($customDataRaw, true) : $customDataRaw;
+    $agentUserId   = $customData['user_id'] ?? null;
 
-            \App\Models\CallLog::create([
-                'conversation_uuid' => $conversationUuid,
-                'phone_number'      => $destinationNumber,
-                'client_name'        => \App\Http\Controllers\Api\CallLogController::resolveClientName($destinationNumber),
-                'direction'          => 'outbound',
-                'status'             => 'started',
-                'started_at'         => now(),
-                'user_id'            => $agentUserId,
-            ]);
-
-            $callerId = config('services.vonage.voice_from') ?? '13159071112';
-
-            return response()->json([
-                [
-                    "action"   => "connect",
-                    "from"     => $callerId,
-                    "endpoint" => [
-                        [
-                            "type"   => "phone",
-                            "number" => $destinationNumber
-                        ]
-                    ]
-                ]
-            ]);
+    $toHttpsUrl = function (string $path): string {
+        $url = url($path);
+        if (app()->environment('production') && str_starts_with($url, 'http://')) {
+            return 'https://' . substr($url, 7);
         }
+        return $url;
+    };
 
-        // -------------------------------------------------------------
-        // CASE 2: INBOUND CALL (Customer Phone -> React App Portal)
-        // -------------------------------------------------------------
+    // -------------------------------------------------------------
+    // CASE 1: OUTBOUND CALL (React App -> External Phone Number)
+    // -------------------------------------------------------------
+    if (!empty($customData['number'])) {
+        $destinationNumber = $customData['number'];
+
         \App\Models\CallLog::create([
             'conversation_uuid' => $conversationUuid,
-            'phone_number'      => $fromNumber,
-            'client_name'       => \App\Http\Controllers\Api\CallLogController::resolveClientName($fromNumber),
-            'direction'         => 'inbound',
+            'phone_number'      => $destinationNumber,
+            'client_name'       => \App\Http\Controllers\Api\CallLogController::resolveClientName($destinationNumber),
+            'direction'         => 'outbound',
             'status'            => 'started',
             'started_at'        => now(),
-            'is_seen'           => false,
+            'user_id'           => $agentUserId,
         ]);
 
-        $connectAction = [
-            "action"      => "connect",
-            "from"        => $fromNumber,
-            "timeout"     => 20,
-            "ringbackTone" => config('services.vonage.ringback_tone_url'),
-            "eventType"   => "synchronous",
-            "eventMethod" => "POST",
-            "eventUrl"    => [url('/api/communications/vonage/connect-fallback')],
-            "endpoint"    => [
-                [
-                    "type" => "app",
-                    "user" => "tgp_portal_user"
-                ]
-            ]
-        ];
+        $callerId = config('services.vonage.voice_from') ?: ($toNumber ?: '13159071112');
 
-        // Optional custom ringback audio URL, services.vonage.ringback_tone_url mein configure karein.
-        $ringbackTone = config('services.vonage.ringback_tone_url');
-
-        if ($ringbackTone) {
-            $connectAction['ringbackTone'] = $ringbackTone;
-        }
-
-        return response()->json([$connectAction]);
+        return response()->json([
+            [
+                "action"   => "connect",
+                "from"     => $callerId,
+                "endpoint" => [
+                    [
+                        "type"   => "phone",
+                        "number" => $destinationNumber,
+                    ],
+                ],
+            ],
+        ]);
     }
+
+    // -------------------------------------------------------------
+    // CASE 2: INBOUND CALL (Customer Phone -> React App Portal)
+    // -------------------------------------------------------------
+    \App\Models\CallLog::create([
+        'conversation_uuid' => $conversationUuid,
+        'phone_number'      => $fromNumber,
+        'client_name'       => \App\Http\Controllers\Api\CallLogController::resolveClientName($fromNumber),
+        'direction'         => 'inbound',
+        'status'            => 'started',
+        'started_at'        => now(),
+        'is_seen'           => false,
+    ]);
+
+    $connectAction = [
+        "action"      => "connect",
+        "from"        => $fromNumber,
+        "timeout"     => 20,
+        "eventType"   => "synchronous",
+        "eventMethod" => "POST",
+        "eventUrl"    => [$toHttpsUrl('/api/communications/vonage/connect-fallback')],
+        "endpoint"    => [
+            [
+                "type" => "app",
+                "user" => "tgp_portal_user",
+            ],
+        ],
+    ];
+
+    $ringbackTone = config('services.vonage.ringback_tone_url');
+    if (!empty($ringbackTone)) {
+        $connectAction['ringbackTone'] = $ringbackTone;
+    }
+
+    $recordingUrl = $toHttpsUrl('/api/communications/vonage/recording');
+
+    return response()->json([
+        $connectAction,
+        [
+            "action"    => "talk",
+            "text"      => "Sorry, no one is available to take your call right now. Please leave a message after the beep, and we will get back to you shortly.",
+            "voiceName" => "Amy",
+        ],
+        [
+            "action"       => "record",
+            "beepStart"    => true,
+            "endOnSilence" => 3,
+            "endOnKey"     => "#",
+            "timeOut"      => 60,
+            "format"       => "mp3",
+            "eventMethod"  => "POST",
+            "eventUrl"     => [$recordingUrl],
+        ],
+    ]);
+}
 
     public function voiceEventWebhook(Request $request) {
         $data = $request->all();
