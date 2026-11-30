@@ -350,7 +350,7 @@ class SmsCommunicationController extends Controller
     $connectAction = [
         "action"      => "connect",
         "from"        => $fromNumber,
-        "timeout"     => 20,
+        "timeout"     => 18,
         "eventType"   => "synchronous",
         "eventMethod" => "POST",
         "eventUrl"    => [$toHttpsUrl('/api/communications/vonage/connect-fallback')],
