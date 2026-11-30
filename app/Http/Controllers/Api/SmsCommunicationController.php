@@ -335,25 +335,32 @@ class SmsCommunicationController extends Controller
             'direction'         => 'inbound',
             'status'            => 'started',
             'started_at'        => now(),
-            'is_seen'           => false, // 👈 default unseen rakhein jab tak answer na ho
+            'is_seen'           => false,
         ]);
 
-        return response()->json([
-            [
-                "action"      => "connect",
-                "from"        => $fromNumber,
-                "timeout"     => 20, // 20 sec ring karega, portal band ho to foran fallback hit hoga
-                "eventType"   => "synchronous",
-                "eventMethod" => "POST",
-                "eventUrl"    => [url('/api/communications/vonage/connect-fallback')],
-                "endpoint"    => [
-                    [
-                        "type" => "app",
-                        "user" => "tgp_portal_user"
-                    ]
+        $connectAction = [
+            "action"      => "connect",
+            "from"        => $fromNumber,
+            "timeout"     => 20,
+            "eventType"   => "synchronous",
+            "eventMethod" => "POST",
+            "eventUrl"    => [url('/api/communications/vonage/connect-fallback')],
+            "endpoint"    => [
+                [
+                    "type" => "app",
+                    "user" => "tgp_portal_user"
                 ]
             ]
-        ]);
+        ];
+
+        // Optional custom ringback audio URL, services.vonage.ringback_tone_url mein configure karein.
+        $ringbackTone = config('services.vonage.ringback_tone_url');
+
+        if ($ringbackTone) {
+            $connectAction['ringbackTone'] = $ringbackTone;
+        }
+
+        return response()->json([$connectAction]);
     }
 
     public function voiceEventWebhook(Request $request) {
@@ -388,10 +395,16 @@ class SmsCommunicationController extends Controller
             if (in_array($status, $endStates)) {
                 $log->ended_at = now();
 
-                // FIX: Calculate positive duration (ended_at - answered_at or started_at)
-                $startTime = $log->answered_at ?? $log->started_at;
-                if ($startTime) {
-                    $log->duration = (int) abs($startTime->diffInSeconds($log->ended_at));
+                // Sirf tab duration ginain jab call asal mein answer hui ho
+                if ($log->answered_at) {
+                    $log->duration = (int) abs($log->answered_at->diffInSeconds($log->ended_at));
+                } else {
+                    $log->duration = 0;
+                    // Agar inbound call kabhi answer nahi hui aur ended/completed aaya to missed mark karein
+                    if ($log->direction === 'inbound' && in_array($status, ['completed', 'cancelled', 'canceled', 'timeout', 'rejected', 'failed', 'no_answer', 'no-answer', 'unanswered', 'declined'])) {
+                        $log->status = 'missed';
+                        $log->is_seen = false;
+                    }
                 }
             }
 
@@ -442,42 +455,53 @@ class SmsCommunicationController extends Controller
     // 2. Portal band ho ya 20s mein answer na ho -> Voicemail NCCO
     public function voiceConnectFallback(Request $request)
     {
-        $status           = strtolower($request->input('status', ''));
+        $status = strtolower($request->input('status', ''));
         $conversationUuid = $request->input('conversation_uuid');
 
         \Log::info('Vonage Connect Fallback Hit', $request->all());
 
-        $missedStates = ['timeout', 'failed', 'rejected', 'busy', 'unanswered', 'no_answer', 'no-answer'];
+        $missedStates = [
+            'timeout',
+            'failed',
+            'rejected',
+            'busy',
+            'unanswered',
+            'no_answer',
+            'no-answer'
+        ];
 
-        if (in_array($status, $missedStates)) {
-            // CallLog ko missed mark karein
-            if ($conversationUuid) {
-                \App\Models\CallLog::where('conversation_uuid', $conversationUuid)->update([
-                    'status'  => 'missed',
-                    'is_seen' => false,
-                ]);
-            }
-
-            return response()->json([
-                [
-                    "action"    => "talk",
-                    "text"      => "Sorry, no one is available to take your call right now. Please leave a message after the beep, and we will get back to you shortly.",
-                    "voiceName" => "Amy"
-                ],
-                [
-                    "action"       => "record",
-                    "beepStart"    => true,
-                    "endOnSilence" => 3,
-                    "endOnKey"     => "#",
-                    "timeOut"      => 60,
-                    "format"       => "mp3",
-                    "eventMethod"  => "POST",
-                    "eventUrl"     => [url('/api/communications/vonage/recording')]
-                ]
-            ]);
+        if (!in_array($status, $missedStates)) {
+            return response()->json([], 200);
         }
 
-        return response()->json([], 200);
+        if ($conversationUuid) {
+            \App\Models\CallLog::where('conversation_uuid', $conversationUuid)
+                ->whereNull('answered_at')
+                ->update([
+                    'status'   => 'missed',
+                    'is_seen'  => false,
+                    'ended_at' => now(),
+                    'duration' => 0,
+                ]);
+        }
+
+        return response()->json([
+            [
+                "action"    => "talk",
+                "text"      => "Sorry, no one is available to take your call right now. Please leave a message after the beep, and we will get back to you shortly.",
+                "voiceName" => "Amy"
+            ],
+            [
+                "action"       => "record",
+                "beepStart"    => true,
+                "endOnSilence" => 3,
+                "endOnKey"     => "#",
+                "timeOut"      => 60,
+                "format"       => "mp3",
+                "eventMethod"  => "POST",
+                "eventUrl"     => [url('/api/communications/vonage/recording')]
+            ]
+        ]);
     }
 
     // 3. Client voicemail record kar le -> DB mein save karein
