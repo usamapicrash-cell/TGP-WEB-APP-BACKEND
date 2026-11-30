@@ -402,7 +402,7 @@ class SmsCommunicationController extends Controller
                 } else {
                     $log->duration = 0;
                     // Agar inbound call kabhi answer nahi hui aur ended/completed aaya to missed mark karein
-                    if ($log->direction === 'inbound' && in_array($status, ['completed', 'cancelled', 'canceled', 'timeout', 'rejected', 'failed', 'no_answer', 'no-answer', 'unanswered', 'declined'])) {
+                    if ($log->direction === 'inbound') {
                         $log->status = 'missed';
                         $log->is_seen = false;
                     }
