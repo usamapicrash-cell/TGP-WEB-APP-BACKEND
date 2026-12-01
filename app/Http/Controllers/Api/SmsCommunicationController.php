@@ -286,8 +286,8 @@ class SmsCommunicationController extends Controller
     {
         \Log::info('Vonage Answer Webhook Hit', $request->all());
 
-        $fromNumber       = $request->input('from'); // Customer ka number (e.g. 15419085782)
-        $toNumber         = $request->input('to');   // Vonage virtual number (13159071112)
+        $fromNumber       = $request->input('from');
+        $toNumber         = $request->input('to');
         $conversationUuid = $request->input('conversation_uuid');
 
         $customDataRaw = $request->input('custom_data');
@@ -308,15 +308,17 @@ class SmsCommunicationController extends Controller
         if (!empty($customData['number'])) {
             $destinationNumber = $customData['number'];
 
-            \App\Models\CallLog::create([
-                'conversation_uuid' => $conversationUuid,
-                'phone_number'      => $destinationNumber,
-                'client_name'       => \App\Http\Controllers\Api\CallLogController::resolveClientName($destinationNumber),
-                'direction'         => 'outbound',
-                'status'            => 'started',
-                'started_at'        => now(),
-                'user_id'           => $agentUserId,
-            ]);
+            \App\Models\CallLog::firstOrCreate(
+                ['conversation_uuid' => $conversationUuid],
+                [
+                    'phone_number' => $destinationNumber,
+                    'client_name'  => \App\Http\Controllers\Api\CallLogController::resolveClientName($destinationNumber),
+                    'direction'    => 'outbound',
+                    'status'       => 'started',
+                    'started_at'   => now(),
+                    'user_id'      => $agentUserId,
+                ]
+            );
 
             $callerId = config('services.vonage.voice_from') ?: ($toNumber ?: '13159071112');
 
@@ -372,15 +374,7 @@ class SmsCommunicationController extends Controller
         $recordingUrl = $toHttpsUrl('/api/communications/vonage/recording');
 
         return response()->json([
-            // 1. Pehle inbound leg answer hogi taake 20s timeout/reject par PSTN call drop na ho
-            [
-                "action"    => "talk",
-                "text"      => "Please hold while we connect your call.",
-                "voiceName" => "Amy",
-            ],
-            // 2. 20 seconds tak portal user ko ring karega
             $connectAction,
-            // 3. Answer na ho ya portal se reject ho to voicemail chalega
             [
                 "action"    => "talk",
                 "text"      => "Sorry, no one is available to take your call right now. Please leave a message after the beep, and we will get back to you shortly.",
@@ -424,12 +418,9 @@ class SmsCommunicationController extends Controller
         $log = \App\Models\CallLog::where('conversation_uuid', $conversationUuid)->first();
 
         if ($log) {
-            // Check karein kya ye event agent ke apne browser leg (tgp_portal_user) ka hai
             $isAgentAppLeg = ($to === 'tgp_portal_user' || $from === 'tgp_portal_user');
 
             if ($log->direction === 'outbound') {
-                // OUTBOUND CALL: Agent ke browser leg (direction=inbound, to=tgp_portal_user) par answered/completed ignore karein.
-                // Sirf customer phone leg (direction=outbound) hi asal call status hai.
                 if (!$isAgentAppLeg && $direction === 'outbound') {
                     if ($status === 'answered' && !$log->answered_at) {
                         $log->answered_at = now();
@@ -443,27 +434,27 @@ class SmsCommunicationController extends Controller
                             $log->duration = (int) abs($log->answered_at->diffInSeconds($log->ended_at));
                         } else {
                             $log->duration = 0;
-                            // Customer ne cut/decline kiya ya ring timeout hua
-                            $log->status = in_array($status, ['rejected', 'declined', 'busy'], true)
+                            $log->status   = in_array($status, ['rejected', 'declined', 'busy'], true)
                                 ? 'rejected'
                                 : 'no-answer';
                         }
                     } elseif (!in_array($log->status, ['answered', 'completed', 'rejected', 'no-answer'], true)) {
                         $log->status = $status;
                     }
-
+                    $log->save();
+                } elseif (in_array($status, $endStates, true) && !$log->answered_at && in_array($log->status, ['started', 'ringing'], true)) {
+                    $log->ended_at = $log->ended_at ?? now();
+                    $log->status   = 'cancelled';
                     $log->save();
                 }
             } else {
-                // INBOUND CALL: Customer ne call ki hai
+                // INBOUND CALL
                 if ($log->status !== 'voicemail' && empty($log->voicemail_url)) {
-                    // Agent ne portal par call uthai (agent app leg answered)
                     if ($isAgentAppLeg && $status === 'answered' && !$log->answered_at) {
                         $log->answered_at = now();
                         $log->status      = 'answered';
                         $log->is_seen     = true;
-                    } elseif (!$isAgentAppLeg && in_array($status, $endStates, true)) {
-                        // Customer PSTN leg end hui
+                    } elseif (in_array($status, $endStates, true) && !$isAgentAppLeg) {
                         $log->ended_at = $log->ended_at ?? now();
 
                         if ($log->answered_at) {
@@ -477,7 +468,6 @@ class SmsCommunicationController extends Controller
                     } elseif (!$isAgentAppLeg && !$log->answered_at && in_array($status, ['started', 'ringing'], true)) {
                         $log->status = $status;
                     }
-
                     $log->save();
                 }
             }

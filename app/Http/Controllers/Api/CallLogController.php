@@ -68,11 +68,13 @@ class CallLogController extends Controller
 
             if ($log->answered_at) {
                 $log->duration = (int) abs($log->answered_at->diffInSeconds($log->ended_at));
+                if ($log->status !== 'voicemail' && empty($log->voicemail_url)) {
+                    $log->status = 'completed';
+                }
             } elseif ($log->direction === 'inbound' && $log->status !== 'voicemail' && empty($log->voicemail_url)) {
-                // Unanswered inbound call ko 'missed' rakhein taake missed-calls list mein dikhe
                 $log->status  = 'missed';
                 $log->is_seen = false;
-            } elseif (in_array($log->status, ['ringing', 'started'], true)) {
+            } elseif ($log->status !== 'voicemail' && empty($log->voicemail_url)) {
                 $log->status = 'cancelled';
             }
 
