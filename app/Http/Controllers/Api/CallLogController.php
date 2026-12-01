@@ -42,9 +42,14 @@ class CallLogController extends Controller
 
     public function markEnded(Request $request): JsonResponse
     {
-        $request->validate(['phone' => 'nullable|string', 'conversation_uuid' => 'nullable|string']);
+        $request->validate([
+            'phone'             => 'nullable|string',
+            'call_uuid'         => 'nullable|string',
+            'conversation_uuid' => 'nullable|string',
+            'was_outbound'      => 'nullable|boolean',
+        ]);
 
-        $query = \App\Models\CallLog::whereNull('ended_at');
+        $query = CallLog::whereNull('ended_at');
 
         if ($request->filled('conversation_uuid')) {
             $query->where('conversation_uuid', $request->input('conversation_uuid'));
@@ -60,25 +65,32 @@ class CallLogController extends Controller
 
         if ($log) {
             $log->ended_at = now();
-            if (in_array($log->status, ['ringing', 'started'])) {
-                $log->status = 'cancelled';
-            } elseif ($log->answered_at) {
+
+            if ($log->answered_at) {
                 $log->duration = (int) abs($log->answered_at->diffInSeconds($log->ended_at));
+            } elseif ($log->direction === 'inbound' && $log->status !== 'voicemail' && empty($log->voicemail_url)) {
+                // Unanswered inbound call ko 'missed' rakhein taake missed-calls list mein dikhe
+                $log->status  = 'missed';
+                $log->is_seen = false;
+            } elseif (in_array($log->status, ['ringing', 'started'], true)) {
+                $log->status = 'cancelled';
             }
+
             $log->save();
 
-            // Agar conversation_uuid hai to Vonage API se bhi call/leg end karne ki koshish karein
-            if ($log->conversation_uuid) {
+            // Vonage Call Control API: agar specific call_uuid mila (agent app leg) ya outbound call hai to us leg ko hangup karein
+            $targetCallUuid = $request->input('call_uuid');
+            if ($targetCallUuid || $log->direction === 'outbound') {
                 try {
                     $applicationId  = config('services.vonage.application_id');
                     $privateKeyPath = base_path(config('services.vonage.private_key'));
                     if ($applicationId && file_exists($privateKeyPath)) {
                         $privateKey = file_get_contents($privateKeyPath);
-                        $header = ['alg' => 'RS256', 'typ' => 'JWT'];
-                        $payload = [
-                            'iat' => time(),
-                            'exp' => time() + 300,
-                            'jti' => bin2hex(random_bytes(16)),
+                        $header     = ['alg' => 'RS256', 'typ' => 'JWT'];
+                        $payload    = [
+                            'iat'            => time(),
+                            'exp'            => time() + 300,
+                            'jti'            => bin2hex(random_bytes(16)),
                             'application_id' => $applicationId,
                         ];
                         $b64H = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode(json_encode($header)));
@@ -87,28 +99,35 @@ class CallLogController extends Controller
                         openssl_sign($data, $sig, $privateKey, OPENSSL_ALGO_SHA256);
                         $jwt = $data . '.' . str_replace(['+', '/', '='], ['-', '_', ''], base64_encode($sig));
 
-                        // Active calls list le kar is conversation ki legs terminate karein
-                        $callsRes = \Illuminate\Support\Facades\Http::withOptions(['verify' => false])
-                            ->withToken($jwt)
-                            ->get('https://api.nexmo.com/v1/calls', [
-                                'conversation_uuid' => $log->conversation_uuid
-                            ]);
+                        if ($targetCallUuid) {
+                            \Illuminate\Support\Facades\Http::withOptions(['verify' => false])
+                                ->withToken($jwt)
+                                ->put("https://api.nexmo.com/v1/calls/{$targetCallUuid}", [
+                                    'action' => 'hangup',
+                                ]);
+                        } elseif ($log->conversation_uuid && $log->direction === 'outbound') {
+                            $callsRes = \Illuminate\Support\Facades\Http::withOptions(['verify' => false])
+                                ->withToken($jwt)
+                                ->get('https://api.nexmo.com/v1/calls', [
+                                    'conversation_uuid' => $log->conversation_uuid,
+                                ]);
 
-                        if ($callsRes->successful()) {
-                            $embeddedCalls = $callsRes->json('_embedded.calls') ?? [];
-                            foreach ($embeddedCalls as $c) {
-                                if (!empty($c['uuid']) && in_array($c['status'] ?? '', ['started', 'ringing', 'answered'])) {
-                                    \Illuminate\Support\Facades\Http::withOptions(['verify' => false])
-                                        ->withToken($jwt)
-                                        ->put("https://api.nexmo.com/v1/calls/{$c['uuid']}", [
-                                            'action' => 'hangup'
-                                        ]);
+                            if ($callsRes->successful()) {
+                                $embeddedCalls = $callsRes->json('_embedded.calls') ?? [];
+                                foreach ($embeddedCalls as $c) {
+                                    if (!empty($c['uuid']) && in_array($c['status'] ?? '', ['started', 'ringing', 'answered'], true)) {
+                                        \Illuminate\Support\Facades\Http::withOptions(['verify' => false])
+                                            ->withToken($jwt)
+                                            ->put("https://api.nexmo.com/v1/calls/{$c['uuid']}", [
+                                                'action' => 'hangup',
+                                            ]);
+                                    }
                                 }
                             }
                         }
                     }
                 } catch (\Throwable $e) {
-                    \Log::warning('Vonage force hangup failed: ' . $e->getMessage());
+                    \Log::warning('Vonage hangup failed: ' . $e->getMessage());
                 }
             }
         }

@@ -282,118 +282,124 @@ class SmsCommunicationController extends Controller
     }
 
 
-    public function voiceAnswerWebhook(Request $request)
-{
-    \Log::info('Vonage Answer Webhook Hit', $request->all());
+     public function voiceAnswerWebhook(Request $request)
+    {
+        \Log::info('Vonage Answer Webhook Hit', $request->all());
 
-    $fromNumber       = $request->input('from'); // Customer ka number (e.g. 15419085782)
-    $toNumber         = $request->input('to');   // Vonage virtual number (13159071112)
-    $conversationUuid = $request->input('conversation_uuid');
+        $fromNumber       = $request->input('from'); // Customer ka number (e.g. 15419085782)
+        $toNumber         = $request->input('to');   // Vonage virtual number (13159071112)
+        $conversationUuid = $request->input('conversation_uuid');
 
-    $customDataRaw = $request->input('custom_data');
-    $customData    = is_string($customDataRaw) ? json_decode($customDataRaw, true) : $customDataRaw;
-    $agentUserId   = $customData['user_id'] ?? null;
+        $customDataRaw = $request->input('custom_data');
+        $customData    = is_string($customDataRaw) ? json_decode($customDataRaw, true) : $customDataRaw;
+        $agentUserId   = $customData['user_id'] ?? null;
 
-    $toHttpsUrl = function (string $path): string {
-        $url = url($path);
-        if (app()->environment('production') && str_starts_with($url, 'http://')) {
-            return 'https://' . substr($url, 7);
-        }
-        return $url;
-    };
+        $toHttpsUrl = function (string $path): string {
+            $url = url($path);
+            if (str_starts_with($url, 'http://') && !str_contains($url, 'localhost') && !str_contains($url, '127.0.0.1')) {
+                return 'https://' . substr($url, 7);
+            }
+            return $url;
+        };
 
-    // -------------------------------------------------------------
-    // CASE 1: OUTBOUND CALL (React App -> External Phone Number)
-    // -------------------------------------------------------------
-    if (!empty($customData['number'])) {
-        $destinationNumber = $customData['number'];
+        // -------------------------------------------------------------
+        // CASE 1: OUTBOUND CALL (React App -> External Phone Number)
+        // -------------------------------------------------------------
+        if (!empty($customData['number'])) {
+            $destinationNumber = $customData['number'];
 
-        \App\Models\CallLog::create([
-            'conversation_uuid' => $conversationUuid,
-            'phone_number'      => $destinationNumber,
-            'client_name'       => \App\Http\Controllers\Api\CallLogController::resolveClientName($destinationNumber),
-            'direction'         => 'outbound',
-            'status'            => 'started',
-            'started_at'        => now(),
-            'user_id'           => $agentUserId,
-        ]);
+            \App\Models\CallLog::create([
+                'conversation_uuid' => $conversationUuid,
+                'phone_number'      => $destinationNumber,
+                'client_name'       => \App\Http\Controllers\Api\CallLogController::resolveClientName($destinationNumber),
+                'direction'         => 'outbound',
+                'status'            => 'started',
+                'started_at'        => now(),
+                'user_id'           => $agentUserId,
+            ]);
 
-        $callerId = config('services.vonage.voice_from') ?: ($toNumber ?: '13159071112');
+            $callerId = config('services.vonage.voice_from') ?: ($toNumber ?: '13159071112');
 
-        return response()->json([
-            [
-                "action"   => "connect",
-                "from"     => $callerId,
-                "endpoint" => [
-                    [
-                        "type"   => "phone",
-                        "number" => $destinationNumber,
+            return response()->json([
+                [
+                    "action"   => "connect",
+                    "from"     => $callerId,
+                    "endpoint" => [
+                        [
+                            "type"   => "phone",
+                            "number" => $destinationNumber,
+                        ],
                     ],
                 ],
+            ]);
+        }
+
+        // -------------------------------------------------------------
+        // CASE 2: INBOUND CALL (Customer Phone -> React App Portal)
+        // -------------------------------------------------------------
+        \App\Models\CallLog::firstOrCreate(
+            ['conversation_uuid' => $conversationUuid],
+            [
+                'phone_number' => $fromNumber,
+                'client_name'  => \App\Http\Controllers\Api\CallLogController::resolveClientName($fromNumber),
+                'direction'    => 'inbound',
+                'status'       => 'started',
+                'started_at'   => now(),
+                'is_seen'      => false,
+            ]
+        );
+
+        // 🔥 CRITICAL FIX: Vonage NCCO mein 'timeout' nahi 'ringTimeout' hota hai!
+        // 20 seconds tak portal ring karega; answer na hua to Vonage automatically
+        // agle NCCO actions (talk + record) par chala jayega.
+        $connectAction = [
+            "action"      => "connect",
+            "from"        => $fromNumber,
+            "ringTimeout" => 20,
+            "eventType"   => "synchronous",
+            "eventMethod" => "POST",
+            "eventUrl"    => [$toHttpsUrl('/api/communications/vonage/connect-fallback')],
+            "endpoint"    => [
+                [
+                    "type" => "app",
+                    "user" => "tgp_portal_user",
+                ],
+            ],
+        ];
+
+        $ringbackTone = config('services.vonage.ringback_tone_url');
+        if (!empty($ringbackTone)) {
+            $connectAction['ringbackTone'] = $ringbackTone;
+        }
+
+        $recordingUrl = $toHttpsUrl('/api/communications/vonage/recording');
+
+        return response()->json([
+            $connectAction,
+            [
+                "action"    => "talk",
+                "text"      => "Sorry, no one is available to take your call right now. Please leave a message after the beep, and we will get back to you shortly.",
+                "voiceName" => "Amy",
+            ],
+            [
+                "action"       => "record",
+                "beepStart"    => true,
+                "endOnSilence" => 3,
+                "endOnKey"     => "#",
+                "timeOut"      => 60,
+                "format"       => "mp3",
+                "eventMethod"  => "POST",
+                "eventUrl"     => [$recordingUrl],
             ],
         ]);
     }
 
-    // -------------------------------------------------------------
-    // CASE 2: INBOUND CALL (Customer Phone -> React App Portal)
-    // -------------------------------------------------------------
-    \App\Models\CallLog::create([
-        'conversation_uuid' => $conversationUuid,
-        'phone_number'      => $fromNumber,
-        'client_name'       => \App\Http\Controllers\Api\CallLogController::resolveClientName($fromNumber),
-        'direction'         => 'inbound',
-        'status'            => 'started',
-        'started_at'        => now(),
-        'is_seen'           => false,
-    ]);
-
-    $connectAction = [
-        "action"      => "connect",
-        "from"        => $fromNumber,
-        "timeout"     => 18,
-        "eventType"   => "synchronous",
-        "eventMethod" => "POST",
-        "eventUrl"    => [$toHttpsUrl('/api/communications/vonage/connect-fallback')],
-        "endpoint"    => [
-            [
-                "type" => "app",
-                "user" => "tgp_portal_user",
-            ],
-        ],
-    ];
-
-    $ringbackTone = config('services.vonage.ringback_tone_url');
-    if (!empty($ringbackTone)) {
-        $connectAction['ringbackTone'] = $ringbackTone;
-    }
-
-    $recordingUrl = $toHttpsUrl('/api/communications/vonage/recording');
-
-    return response()->json([
-        $connectAction,
-        [
-            "action"    => "talk",
-            "text"      => "Sorry, no one is available to take your call right now. Please leave a message after the beep, and we will get back to you shortly.",
-            "voiceName" => "Amy",
-        ],
-        [
-            "action"       => "record",
-            "beepStart"    => true,
-            "endOnSilence" => 3,
-            "endOnKey"     => "#",
-            "timeOut"      => 60,
-            "format"       => "mp3",
-            "eventMethod"  => "POST",
-            "eventUrl"     => [$recordingUrl],
-        ],
-    ]);
-}
-
-    public function voiceEventWebhook(Request $request) {
+    public function voiceEventWebhook(Request $request)
+    {
         $data = $request->all();
         \Log::info('Vonage Event Webhook', $data);
 
-        $status           = $data['status'] ?? null;
+        $status           = strtolower(trim((string) ($data['status'] ?? '')));
         $conversationUuid = $data['conversation_uuid'] ?? null;
         $direction        = $data['direction'] ?? null;
 
@@ -408,27 +414,27 @@ class SmsCommunicationController extends Controller
         ];
         $liveStates = ['ringing', 'started', 'answered', 'connected', 'active'];
 
-        // Matching CallLog row update (status, timestamps, duration)
         $log = \App\Models\CallLog::where('conversation_uuid', $conversationUuid)->first();
         if ($log) {
-            $log->status = $status;
-            
-            if ($status === 'answered' && !$log->answered_at) {
-                $log->answered_at = now();
-                $log->is_seen = true; // 👈 call utha li gayi to missed nahi rahi
+            // Agar voicemail already save ho chuka hai to status ko overwrite na karein
+            if ($log->status !== 'voicemail' && empty($log->voicemail_url)) {
+                $log->status = $status;
             }
 
-            if (in_array($status, $endStates)) {
-                $log->ended_at = now();
+            if ($status === 'answered' && !$log->answered_at) {
+                $log->answered_at = now();
+                $log->is_seen     = true;
+            }
 
-                // Sirf tab duration ginain jab call asal mein answer hui ho
+            if (in_array($status, $endStates, true)) {
+                $log->ended_at = $log->ended_at ?? now();
+
                 if ($log->answered_at) {
                     $log->duration = (int) abs($log->answered_at->diffInSeconds($log->ended_at));
                 } else {
                     $log->duration = 0;
-                    // Agar inbound call kabhi answer nahi hui aur ended/completed aaya to missed mark karein
-                    if ($log->direction === 'inbound') {
-                        $log->status = 'missed';
+                    if ($log->direction === 'inbound' && $log->status !== 'voicemail' && empty($log->voicemail_url)) {
+                        $log->status  = 'missed';
                         $log->is_seen = false;
                     }
                 }
@@ -437,15 +443,19 @@ class SmsCommunicationController extends Controller
             $log->save();
         }
 
-        if (in_array($status, $endStates) || in_array($status, $liveStates)) {
-            event(new \App\Events\VonageCallEvent(
-                $conversationUuid,
-                $status,
-                $direction,
-                $log->client_name ?? null,
-                $log->phone_number ?? null
-            ));
-            \Log::info("Broadcasted Call Status Event for Conversation: {$conversationUuid} with status: {$status} (direction: {$direction})");
+        if (in_array($status, $endStates, true) || in_array($status, $liveStates, true)) {
+            try {
+                event(new \App\Events\VonageCallEvent(
+                    $conversationUuid,
+                    $status,
+                    $direction,
+                    $log->client_name ?? null,
+                    $log->phone_number ?? null
+                ));
+                \Log::info("Broadcasted Call Status Event for Conversation: {$conversationUuid} with status: {$status} (direction: {$direction})");
+            } catch (\Throwable $e) {
+                \Log::warning("Broadcast skipped (Pusher error): " . $e->getMessage());
+            }
         }
 
         return response()->json([], 200);
@@ -487,15 +497,9 @@ class SmsCommunicationController extends Controller
         \Log::info('Vonage Connect Fallback Hit', $request->all());
 
         $missedStates = [
-            'timeout',
-            'failed',
-            'rejected',
-            'busy',
-            'unanswered',
-            'no_answer',
-            'no-answer',
-            'cancelled',
-            'canceled',
+            'timeout', 'failed', 'rejected', 'busy',
+            'unanswered', 'no_answer', 'no-answer',
+            'cancelled', 'canceled',
         ];
 
         if (!in_array($status, $missedStates, true)) {
@@ -505,6 +509,7 @@ class SmsCommunicationController extends Controller
         if ($conversationUuid) {
             \App\Models\CallLog::where('conversation_uuid', $conversationUuid)
                 ->whereNull('answered_at')
+                ->where('status', '!=', 'voicemail')
                 ->update([
                     'status'   => 'missed',
                     'is_seen'  => false,
@@ -514,7 +519,7 @@ class SmsCommunicationController extends Controller
         }
 
         $recordingUrl = url('/api/communications/vonage/recording');
-        if (app()->environment('production') && str_starts_with($recordingUrl, 'http://')) {
+        if (str_starts_with($recordingUrl, 'http://') && !str_contains($recordingUrl, 'localhost') && !str_contains($recordingUrl, '127.0.0.1')) {
             $recordingUrl = 'https://' . substr($recordingUrl, 7);
         }
 
@@ -537,7 +542,6 @@ class SmsCommunicationController extends Controller
         ], 200);
     }
 
-    // 3. Client voicemail record kar le -> DB mein save karein
     public function voiceRecordingWebhook(Request $request)
     {
         \Log::info('Vonage Voicemail Recording Received', $request->all());
@@ -562,6 +566,7 @@ class SmsCommunicationController extends Controller
             $log->voicemail_duration = $duration;
             $log->status             = 'voicemail';
             $log->is_seen            = false;
+            $log->ended_at           = $log->ended_at ?? now();
             $log->save();
         }
 
