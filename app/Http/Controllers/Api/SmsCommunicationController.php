@@ -406,7 +406,9 @@ class SmsCommunicationController extends Controller
 
         $status           = strtolower(trim((string) ($data['status'] ?? '')));
         $conversationUuid = $data['conversation_uuid'] ?? null;
-        $direction        = $data['direction'] ?? null;
+        $direction        = strtolower(trim((string) ($data['direction'] ?? '')));
+        $to               = (string) ($data['to'] ?? '');
+        $from             = (string) ($data['from'] ?? '');
 
         if (!$conversationUuid || !$status) {
             return response()->json([], 200);
@@ -420,32 +422,65 @@ class SmsCommunicationController extends Controller
         $liveStates = ['ringing', 'started', 'answered', 'connected', 'active'];
 
         $log = \App\Models\CallLog::where('conversation_uuid', $conversationUuid)->first();
+
         if ($log) {
-            // Agar voicemail already save ho chuka hai to status ko overwrite na karein
-            if ($log->status !== 'voicemail' && empty($log->voicemail_url)) {
-                $log->status = $status;
-            }
+            // Check karein kya ye event agent ke apne browser leg (tgp_portal_user) ka hai
+            $isAgentAppLeg = ($to === 'tgp_portal_user' || $from === 'tgp_portal_user');
 
-            if ($status === 'answered' && !$log->answered_at) {
-                $log->answered_at = now();
-                $log->is_seen     = true;
-            }
+            if ($log->direction === 'outbound') {
+                // OUTBOUND CALL: Agent ke browser leg (direction=inbound, to=tgp_portal_user) par answered/completed ignore karein.
+                // Sirf customer phone leg (direction=outbound) hi asal call status hai.
+                if (!$isAgentAppLeg && $direction === 'outbound') {
+                    if ($status === 'answered' && !$log->answered_at) {
+                        $log->answered_at = now();
+                        $log->status      = 'answered';
+                        $log->is_seen     = true;
+                    } elseif (in_array($status, $endStates, true)) {
+                        $log->ended_at = $log->ended_at ?? now();
 
-            if (in_array($status, $endStates, true)) {
-                $log->ended_at = $log->ended_at ?? now();
-
-                if ($log->answered_at) {
-                    $log->duration = (int) abs($log->answered_at->diffInSeconds($log->ended_at));
-                } else {
-                    $log->duration = 0;
-                    if ($log->direction === 'inbound' && $log->status !== 'voicemail' && empty($log->voicemail_url)) {
-                        $log->status  = 'missed';
-                        $log->is_seen = false;
+                        if ($log->answered_at) {
+                            $log->status   = 'completed';
+                            $log->duration = (int) abs($log->answered_at->diffInSeconds($log->ended_at));
+                        } else {
+                            $log->duration = 0;
+                            // Customer ne cut/decline kiya ya ring timeout hua
+                            $log->status = in_array($status, ['rejected', 'declined', 'busy'], true)
+                                ? 'rejected'
+                                : 'no-answer';
+                        }
+                    } elseif (!in_array($log->status, ['answered', 'completed', 'rejected', 'no-answer'], true)) {
+                        $log->status = $status;
                     }
+
+                    $log->save();
+                }
+            } else {
+                // INBOUND CALL: Customer ne call ki hai
+                if ($log->status !== 'voicemail' && empty($log->voicemail_url)) {
+                    // Agent ne portal par call uthai (agent app leg answered)
+                    if ($isAgentAppLeg && $status === 'answered' && !$log->answered_at) {
+                        $log->answered_at = now();
+                        $log->status      = 'answered';
+                        $log->is_seen     = true;
+                    } elseif (!$isAgentAppLeg && in_array($status, $endStates, true)) {
+                        // Customer PSTN leg end hui
+                        $log->ended_at = $log->ended_at ?? now();
+
+                        if ($log->answered_at) {
+                            $log->status   = 'completed';
+                            $log->duration = (int) abs($log->answered_at->diffInSeconds($log->ended_at));
+                        } else {
+                            $log->duration = 0;
+                            $log->status   = 'missed';
+                            $log->is_seen  = false;
+                        }
+                    } elseif (!$isAgentAppLeg && !$log->answered_at && in_array($status, ['started', 'ringing'], true)) {
+                        $log->status = $status;
+                    }
+
+                    $log->save();
                 }
             }
-
-            $log->save();
         }
 
         if (in_array($status, $endStates, true) || in_array($status, $liveStates, true)) {
