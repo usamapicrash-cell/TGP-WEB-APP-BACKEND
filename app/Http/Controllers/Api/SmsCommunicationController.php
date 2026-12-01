@@ -349,9 +349,6 @@ class SmsCommunicationController extends Controller
             ]
         );
 
-        // 🔥 CRITICAL FIX: Vonage NCCO mein 'timeout' nahi 'ringTimeout' hota hai!
-        // 20 seconds tak portal ring karega; answer na hua to Vonage automatically
-        // agle NCCO actions (talk + record) par chala jayega.
         $connectAction = [
             "action"      => "connect",
             "from"        => $fromNumber,
@@ -375,7 +372,15 @@ class SmsCommunicationController extends Controller
         $recordingUrl = $toHttpsUrl('/api/communications/vonage/recording');
 
         return response()->json([
+            // 1. Pehle inbound leg answer hogi taake 20s timeout/reject par PSTN call drop na ho
+            [
+                "action"    => "talk",
+                "text"      => "Please hold while we connect your call.",
+                "voiceName" => "Amy",
+            ],
+            // 2. 20 seconds tak portal user ko ring karega
             $connectAction,
+            // 3. Answer na ho ya portal se reject ho to voicemail chalega
             [
                 "action"    => "talk",
                 "text"      => "Sorry, no one is available to take your call right now. Please leave a message after the beep, and we will get back to you shortly.",
