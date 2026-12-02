@@ -294,13 +294,7 @@ class SmsCommunicationController extends Controller
         $customData    = is_string($customDataRaw) ? json_decode($customDataRaw, true) : $customDataRaw;
         $agentUserId   = $customData['user_id'] ?? null;
 
-        $toHttpsUrl = function (string $path): string {
-            $url = url($path);
-            if (str_starts_with($url, 'http://') && !str_contains($url, 'localhost') && !str_contains($url, '127.0.0.1')) {
-                return 'https://' . substr($url, 7);
-            }
-            return $url;
-        };
+        $toHttpsUrl = fn (string $path): string => $this->webhookUrl($path);
 
         // -------------------------------------------------------------
         // CASE 1: OUTBOUND CALL (React App -> External Phone Number)
@@ -351,13 +345,13 @@ class SmsCommunicationController extends Controller
             ]
         );
 
+        $fallbackUrl  = $toHttpsUrl('/api/communications/vonage/connect-fallback');
+        $recordingUrl = $toHttpsUrl('/api/communications/vonage/recording');
+
         $connectAction = [
             "action"      => "connect",
             "from"        => $fromNumber,
             "ringTimeout" => 20,
-            "eventType"   => "synchronous",
-            "eventMethod" => "POST",
-            "eventUrl"    => [$toHttpsUrl('/api/communications/vonage/connect-fallback')],
             "endpoint"    => [
                 [
                     "type" => "app",
@@ -366,14 +360,26 @@ class SmsCommunicationController extends Controller
             ],
         ];
 
-        $ringbackTone = config('services.vonage.ringback_tone_url');
-        if (!empty($ringbackTone)) {
-            $connectAction['ringbackTone'] = $ringbackTone;
+        if ($this->isPublicHttps($fallbackUrl)) {
+            $connectAction["eventType"]   = "synchronous";
+            $connectAction["eventMethod"] = "POST";
+            $connectAction["eventUrl"]    = [$fallbackUrl];
+        } else {
+            // Public URL nahi hai -> synchronous eventUrl ke bagair plain connect.
+            // Unanswered/declined par NCCO khud agle actions (talk + record) par chala jata hai.
+            \Log::warning('Vonage: connect-fallback URL public https nahi hai, synchronous eventUrl skip. Set VONAGE_WEBHOOK_BASE_URL', [
+                'url' => $fallbackUrl,
+            ]);
         }
 
-        $recordingUrl = $toHttpsUrl('/api/communications/vonage/recording');
+        $ringbackTone = config('services.vonage.ringback_tone_url');
+        if (!empty($ringbackTone) && $this->isPublicHttps($ringbackTone)) {
+            $connectAction['ringbackTone'] = $ringbackTone;
+        } elseif (!empty($ringbackTone)) {
+            \Log::warning('Vonage: ringback_tone_url public https nahi hai, skip', ['url' => $ringbackTone]);
+        }
 
-        return response()->json([
+        $ncco = [
             $connectAction,
             [
                 "action"    => "talk",
@@ -390,7 +396,11 @@ class SmsCommunicationController extends Controller
                 "eventMethod"  => "POST",
                 "eventUrl"     => [$recordingUrl],
             ],
-        ]);
+        ];
+
+        \Log::info('Vonage Answer NCCO (inbound)', ['ncco' => $ncco]);
+
+        return response()->json($ncco);
     }
 
     public function voiceEventWebhook(Request $request)
@@ -493,6 +503,30 @@ class SmsCommunicationController extends Controller
 
 
 
+    // Vonage ko sirf PUBLIC https URL chahiye. Request ke host se banne wala url() local/proxy setup me
+    // http://localhost... ban sakta hai, jise Vonage reject kar deta hai (call ring hoti rehti hai, voicemail nahi aata).
+    // .env me VONAGE_WEBHOOK_BASE_URL=https://your-public-domain.com  set karein.
+    private function webhookUrl(string $path): string
+    {
+        $base = rtrim((string) config('services.vonage.webhook_base_url'), '/');
+        $url  = $base !== '' ? $base . '/' . ltrim($path, '/') : url($path);
+
+        if (str_starts_with($url, 'http://') && !$this->isLocalUrl($url)) {
+            $url = 'https://' . substr($url, 7);
+        }
+        return $url;
+    }
+
+    private function isLocalUrl(string $url): bool
+    {
+        return (bool) preg_match('#^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|[^/]*\.(test|local|localhost))([:/]|$)#i', $url);
+    }
+
+    private function isPublicHttps(string $url): bool
+    {
+        return str_starts_with($url, 'https://') && !$this->isLocalUrl($url);
+    }
+
     // 1. Helper: Admin JWT generate karne ke liye (recording download & voicemail drop ke liye)
     private function generateAdminJwt(): string
     {
@@ -575,10 +609,7 @@ class SmsCommunicationController extends Controller
                 ]);
         }
 
-        $recordingUrl = url('/api/communications/vonage/recording');
-        if (str_starts_with($recordingUrl, 'http://') && !str_contains($recordingUrl, 'localhost') && !str_contains($recordingUrl, '127.0.0.1')) {
-            $recordingUrl = 'https://' . substr($recordingUrl, 7);
-        }
+        $recordingUrl = $this->webhookUrl('/api/communications/vonage/recording');
 
         return response()->json([
             [
