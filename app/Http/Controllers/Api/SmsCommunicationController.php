@@ -518,21 +518,48 @@ class SmsCommunicationController extends Controller
         return $dataToSign . '.' . $b64Sig;
     }
 
-    // 2. Portal band ho ya 20s mein answer na ho -> Voicemail NCCO
+    // 2. Portal ne decline kiya / band hai / 20s me answer nahi hua -> Voicemail NCCO
+    //
+    // ⚠️ Yeh eventUrl "synchronous" hai: Vonage har state (started, ringing, answered, completed ...)
+    // par yahan hit karta hai, aur jo NCCO return ho wo call ka flow REPLACE kar deta hai.
+    // - Live states (ringing/answered...) par hamesha [] return karna hai (kuch na badlo).
+    // - Terminal + unanswered par voicemail NCCO return karna hai.
+    // Pehle 'completed' list me nahi tha, is liye portal se decline karne par [] return hota tha
+    // aur client ki call khaali (blank) line par latki reh jati thi.
     public function voiceConnectFallback(Request $request)
     {
         $status           = strtolower(trim((string) $request->input('status', '')));
         $conversationUuid = $request->input('conversation_uuid');
+        $duration         = (int) $request->input('duration', 0);
 
         \Log::info('Vonage Connect Fallback Hit', $request->all());
 
-        $missedStates = [
+        $terminalStates = [
             'timeout', 'failed', 'rejected', 'busy',
             'unanswered', 'no_answer', 'no-answer',
-            'cancelled', 'canceled',
+            'cancelled', 'canceled', 'declined',
+            'completed',
         ];
 
-        if (!in_array($status, $missedStates, true)) {
+        if (!in_array($status, $terminalStates, true)) {
+            return response()->json([], 200);
+        }
+
+        $log = $conversationUuid
+            ? \App\Models\CallLog::where('conversation_uuid', $conversationUuid)->first()
+            : null;
+
+        // Agar agent ne call utha li thi to normal end hai — voicemail nahi chalana
+        $wasAnswered = ($log && $log->answered_at) || $duration > 0;
+        if ($wasAnswered) {
+            return response()->json([], 200);
+        }
+
+        // Voicemail pehle hi start/complete ho chuka ho to dobara greeting restart na ho
+        if ($log && ($log->status === 'voicemail' || !empty($log->voicemail_url))) {
+            return response()->json([], 200);
+        }
+        if ($conversationUuid && !\Illuminate\Support\Facades\Cache::add("vm_started_{$conversationUuid}", 1, 120)) {
             return response()->json([], 200);
         }
 
@@ -626,30 +653,112 @@ class SmsCommunicationController extends Controller
             ->header('Content-Type', 'audio/mpeg');
     }
 
-    // 5. Outbound Voicemail Drop (Portal -> Client ke voicemail par 1-click message chhorna)
+    // 5. Outbound Voicemail Drop
+    //
+    // Mode A (live call): call abhi connected hai (client ya uska carrier-voicemail utha chuka hai)
+    //   -> client wali PSTN leg dhoondh kar us par message play karta hai.
+    //   (Pehle app-leg ka uuid use hota tha, is liye message client tak nahi pohanchta tha.)
+    //
+    // Mode B (call khatam ho chuki, client ne cut/decline kiya): sirf `phone` aata hai
+    //   -> naya outbound call bana kar message play karta hai (best effort).
     public function dropOutboundVoicemail(Request $request)
     {
         $request->validate([
-            'call_uuid' => 'required|string',
-            'message'   => 'nullable|string'
+            'call_uuid'         => 'nullable|string',
+            'conversation_uuid' => 'nullable|string',
+            'phone'             => 'nullable|string',
+            'message'           => 'nullable|string|max:500',
         ]);
 
         $message = $request->input('message')
-            ?? "Hello, this is a message from our team. We tried reaching you regarding your inquiry. Please call us back at your earliest convenience. Thank you.";
+            ?: "Hello, this is a message from The Glass People. We tried reaching you regarding your inquiry. Please call us back at your earliest convenience. Thank you.";
 
-        $jwt = $this->generateAdminJwt();
+        $wordCount        = max(1, str_word_count($message));
+        $estimatedSeconds = (int) ceil($wordCount * 0.45) + 3;
 
-        $response = Http::withOptions(['verify' => false])
-            ->withToken($jwt)
-            ->put("https://api.nexmo.com/v1/calls/{$request->call_uuid}/talk", [
-                'text'       => $message,
-                'voice_name' => 'Amy',
-                'loop'       => 1
-            ]);
+        try {
+            $jwt = $this->generateAdminJwt();
+            $conversationUuid = $request->input('conversation_uuid');
+            $callUuid         = $request->input('call_uuid');
 
-        return response()->json([
-            'success' => $response->successful(),
-            'data'    => $response->json()
-        ], $response->status());
+            // ---------------- MODE A: live call ----------------
+            if ($conversationUuid || $callUuid) {
+                $phoneLegUuid = null;
+
+                if ($conversationUuid) {
+                    $legsRes = Http::withOptions(['verify' => false])
+                        ->withToken($jwt)
+                        ->get('https://api.nexmo.com/v1/calls', ['conversation_uuid' => $conversationUuid]);
+
+                    if ($legsRes->successful()) {
+                        foreach (($legsRes->json('_embedded.calls') ?? []) as $leg) {
+                            $isPhoneLeg = (($leg['to']['type'] ?? '') === 'phone');
+                            $isLive     = in_array(strtolower((string) ($leg['status'] ?? '')), ['started', 'ringing', 'answered'], true);
+                            if ($isPhoneLeg && $isLive && !empty($leg['uuid'])) {
+                                $phoneLegUuid = $leg['uuid'];
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                $targetUuid = $phoneLegUuid ?: $callUuid;
+                if (!$targetUuid) {
+                    return response()->json(['success' => false, 'message' => 'Live call leg nahi mili'], 422);
+                }
+
+                $response = Http::withOptions(['verify' => false])
+                    ->withToken($jwt)
+                    ->put("https://api.nexmo.com/v1/calls/{$targetUuid}/talk", [
+                        'text'       => $message,
+                        'voice_name' => 'Amy',
+                        'loop'       => 1,
+                    ]);
+
+                return response()->json([
+                    'success'           => $response->successful(),
+                    'mode'              => 'live',
+                    'estimated_seconds' => $estimatedSeconds,
+                    'data'              => $response->json(),
+                ], $response->successful() ? 200 : 502);
+            }
+
+            // ---------------- MODE B: naya call (client ne cut kar diya tha) ----------------
+            if ($request->filled('phone')) {
+                $digits = preg_replace('/\D/', '', $request->input('phone'));
+                $from   = config('services.vonage.voice_from') ?: '13159071112';
+
+                // Shuru me 3s ka pause taake carrier voicemail ki greeting/beep ke baad message chale
+                $ssml = '<speak><break time="3s"/>' . htmlspecialchars($message, ENT_XML1) . '</speak>';
+
+                $response = Http::withOptions(['verify' => false])
+                    ->withToken($jwt)
+                    ->post('https://api.nexmo.com/v1/calls', [
+                        'to'   => [['type' => 'phone', 'number' => $digits]],
+                        'from' => ['type' => 'phone', 'number' => preg_replace('/\D/', '', $from)],
+                        'ncco' => [
+                            ['action' => 'talk', 'text' => $ssml, 'voiceName' => 'Amy'],
+                        ],
+                    ]);
+
+                \Log::info('Voicemail drop (new call) response', [
+                    'status' => $response->status(),
+                    'body'   => $response->json(),
+                ]);
+
+                return response()->json([
+                    'success'           => $response->successful(),
+                    'mode'              => 'new_call',
+                    'estimated_seconds' => $estimatedSeconds + 15,
+                    'data'              => $response->json(),
+                ], $response->successful() ? 200 : 502);
+            }
+
+            return response()->json(['success' => false, 'message' => 'call_uuid / conversation_uuid / phone me se koi aik zaroori hai'], 422);
+
+        } catch (\Throwable $e) {
+            \Log::error('Voicemail drop failed: ' . $e->getMessage());
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+        }
     }
 }
