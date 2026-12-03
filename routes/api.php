@@ -219,7 +219,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/communications/vonage/answer', [SmsCommunicationController::class, 'voiceAnswerWebhook']);
         Route::post('/communications/vonage/event', [SmsCommunicationController::class, 'voiceEventWebhook']);
         
-        Route::post('/vonage/webhook-sms', [SmsCommunicationController::class, 'handleInboundWebhook']);
+        Route::match(['get', 'post'], '/vonage/webhook-sms', [SmsCommunicationController::class, 'handleInboundWebhook']);
+        // Vonage SMS Delivery Receipt (delivered / failed)
+        Route::match(['get', 'post'], '/vonage/sms-status', [SmsCommunicationController::class, 'handleDeliveryReceipt']);
 
         Route::post('/communications/create-vonage-user', [SmsCommunicationController::class, 'createVonageUser']);
 
