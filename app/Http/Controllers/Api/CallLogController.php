@@ -216,6 +216,21 @@ class CallLogController extends Controller
     }
 
     // ---------------------------------------------------------------
+    // Call log delete (Dialer page). Frontend 5s Undo ke baad hi yeh call karta hai.
+    // ---------------------------------------------------------------
+    public function bulkDestroy(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'ids'   => 'required|array|min:1|max:200',
+            'ids.*' => 'integer',
+        ]);
+
+        $deleted = CallLog::whereIn('id', $data['ids'])->delete();
+
+        return response()->json(['success' => true, 'deleted' => $deleted]);
+    }
+
+    // ---------------------------------------------------------------
     // Top-bar missed calls: SIRF unseen. Dekh liye to list se hat jaati hain
     // (poori history Dialer page ke Call Log me rehti hai).
     // ---------------------------------------------------------------

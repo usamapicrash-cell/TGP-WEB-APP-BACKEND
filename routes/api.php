@@ -207,6 +207,11 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/call-end', [CallLogController::class, 'markEnded']);
     });
 
+        // 🔐 Call log delete: sirf admin
+        Route::middleware('role:admin')->prefix('communications')->group(function () {
+            Route::post('/call-logs/bulk-delete', [CallLogController::class, 'bulkDestroy']);
+        });
+
 
 
     });
