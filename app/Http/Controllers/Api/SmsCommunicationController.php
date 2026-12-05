@@ -6,30 +6,75 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\SmsLog;
 use Illuminate\Support\Facades\Http;
-use App\Events\SmsReceivedEvent;
+use App\Events\SmsActivityUpdated;
 
 class SmsCommunicationController extends Controller
 {
     // Constructor ki ab koi zaroorat nahi kyunki hum direct HTTP call use kar rahe hain
 
+    // ------------------------------------------------------------------
+    // Phone helpers
+    // DB me numbers mixed format me hain (+1541..., 1541..., 541...), is liye hamesha
+    // last 10 digits par match karte hain.
+    // ------------------------------------------------------------------
+    private function last10(?string $raw): string
+    {
+        $digits = preg_replace('/\D/', '', (string) $raw);
+        return substr($digits, -10);
+    }
+
+    // Store karne ke liye ek hi format: +<country><number>. 10 digit ho to US/CA (+1) maan lete hain.
+    private function normalizePhone(?string $raw): string
+    {
+        $digits = preg_replace('/\D/', '', (string) $raw);
+        if (strlen($digits) === 10) {
+            $digits = '1' . $digits;
+        }
+        return '+' . $digits;
+    }
+
+    // Realtime signal: text bheje bagair sirf "kuch badla hai" batata hai, frontend authenticated API se refetch karta hai.
+    private function notifySmsActivity(SmsLog $log, string $reason): void
+    {
+        try {
+            event(new SmsActivityUpdated($this->last10($log->phone_number), $reason, (int) $log->id, (string) $log->status));
+        } catch (\Throwable $e) {
+            \Log::warning('SMS activity broadcast failed: ' . $e->getMessage());
+        }
+    }
+
     // --- Fetch History Endpoint ---
     public function getHistory(Request $request) {
         $request->validate(['phone' => 'required']);
-        
-        $logs = SmsLog::where('phone_number', $request->phone)
-            ->orderBy('created_at', 'asc')
-            ->get()
-            ->map(function($log) {
-                return [
-                    'id' => $log->id,
-                    'type' => $log->type,
-                    'text' => $log->text,
-                    'status' => $log->status,
-                    'time' => $log->created_at->format('h:i A')
-                ];
-            });
 
-        return response()->json(['messages' => $logs]);
+        $last10 = $this->last10($request->input('phone'));
+        if (strlen($last10) < 7) {
+            return response()->json(['messages' => []]);
+        }
+
+        $logs = SmsLog::where('phone_number', 'like', "%{$last10}")
+            ->orderBy('created_at', 'asc')
+            ->orderBy('id', 'asc')
+            ->get();
+
+        $messages = $logs->map(function ($log) {
+            return [
+                'id'         => $log->id,
+                'type'       => $log->type,
+                'text'       => $log->text,
+                'status'     => $log->status,
+                'time'       => $log->created_at->format('h:i A'),
+                'created_at' => $log->created_at->toIso8601String(),
+            ];
+        });
+
+        // History khul gayi = incoming messages read
+        SmsLog::where('phone_number', 'like', "%{$last10}")
+            ->where('type', 'incoming')
+            ->where('status', 'unread')
+            ->update(['status' => 'read']);
+
+        return response()->json(['messages' => $messages]);
     }
 
     // --- Send Outbound SMS Endpoint (Direct HTTP) ---
@@ -39,36 +84,48 @@ class SmsCommunicationController extends Controller
             'message' => 'required'
         ]);
 
+        $storedPhone = $this->normalizePhone($request->to);
+        $toDigits    = ltrim($storedPhone, '+');
+
         try {
-            // 1. Configuration Validation Check
             if (!config('services.vonage.key') || !config('services.vonage.secret')) {
-                throw new \Exception('Vonage API Key ya Secret config/services.php ya .env me missing hai!');
+                throw new \Exception('Vonage API key or secret is missing in config/services.php or .env.');
             }
 
-            // 2. HTTP Post with absolute verification bypass arrays
+            $smsPayload = [
+                'api_key'    => config('services.vonage.key'),
+                'api_secret' => config('services.vonage.secret'),
+                'to'         => $toDigits,
+                'from'       => config('services.vonage.sms_from') ?? 'Glazier',
+                'text'       => $request->message,
+            ];
+
+            // Har SMS ka delivery receipt (delivered / failed) seedha hamare webhook par maangte hain,
+            // taake Vonage dashboard me alag se DLR URL set karna zaroori na rahe.
+            $dlrUrl = $this->webhookUrl('/api/vonage/sms-status');
+            if ($this->isPublicHttps($dlrUrl)) {
+                $smsPayload['status-report-req'] = 1;
+                $smsPayload['callback']          = $dlrUrl;
+            } else {
+                \Log::warning('SMS delivery receipt URL is not public https; set VONAGE_WEBHOOK_BASE_URL', ['url' => $dlrUrl]);
+            }
+
             $response = Http::withOptions([
-                'verify' => false, // SSL full bypass
+                'verify' => false,
                 'curl'   => [
                     CURLOPT_SSL_VERIFYPEER => false,
                     CURLOPT_SSL_VERIFYHOST => false,
                 ]
-            ])->post('https://rest.nexmo.com/sms/json', [
-                'api_key'    => config('services.vonage.key'),
-                'api_secret' => config('services.vonage.secret'),
-                'to'         => $request->to,
-                'from'       => config('services.vonage.sms_from') ?? 'Glazier',
-                'text'       => $request->message
-            ]);
+            ])->post('https://rest.nexmo.com/sms/json', $smsPayload);
 
             if ($response->successful()) {
                 $resData = $response->json();
                 $currentMessage = $resData['messages'][0] ?? null;
 
-                if ($currentMessage && $currentMessage['status'] == 0) {
-                    
-                    // 3. Database Entry
+                if ($currentMessage && (int) $currentMessage['status'] === 0) {
+                    // 'sent' = Vonage ne accept kiya. 'delivered' / 'failed' delivery receipt (DLR) webhook se update hota hai.
                     $log = SmsLog::create([
-                        'phone_number'      => $request->to,
+                        'phone_number'      => $storedPhone,
                         'type'              => 'outgoing',
                         'text'              => $request->message,
                         'vonage_message_id' => $currentMessage['message-id'] ?? null,
@@ -76,56 +133,101 @@ class SmsCommunicationController extends Controller
                     ]);
 
                     return response()->json([
-                        'id' => $log->id,
-                        'status' => $log->status,
-                        'time' => $log->created_at->format('h:i A')
+                        'id'         => $log->id,
+                        'status'     => $log->status,
+                        'time'       => $log->created_at->format('h:i A'),
+                        'created_at' => $log->created_at->toIso8601String(),
                     ]);
-                } else {
-                    $errorText = $currentMessage['error-text'] ?? 'Vonage SMS rejection error.';
-                    throw new \Exception("Vonage API Error: " . $errorText);
                 }
+
+                $errorText = $currentMessage['error-text'] ?? 'Vonage SMS rejection error.';
+                throw new \Exception("Vonage API Error: " . $errorText);
             }
 
-            throw new \Exception("Vonage Gateway se connect nahi ho paya. HTTP Status: " . $response->status());
+            throw new \Exception("Could not connect to the Vonage gateway. HTTP status: " . $response->status());
 
         } catch (\Throwable $e) {
-            // React ko string structured error return hoga ab
+            // Fail hua message bhi history me "failed" ban kar save hota hai
+            $failedId = null;
+            try {
+                $failed = SmsLog::create([
+                    'phone_number' => $storedPhone,
+                    'type'         => 'outgoing',
+                    'text'         => $request->message,
+                    'status'       => 'failed',
+                ]);
+                $failedId = $failed->id;
+            } catch (\Throwable $inner) {
+                \Log::warning('Failed SMS log save error: ' . $inner->getMessage());
+            }
+
             return response()->json([
-                'status' => 'failed', 
+                'status' => 'failed',
+                'id'     => $failedId,
                 'error'  => $e->getMessage(),
-                'file'   => $e->getFile(),
-                'line'   => $e->getLine()
             ], 500);
         }
     }
 
     // --- Vonage Webhook for Incoming Customer Replies ---
     public function handleInboundWebhook(Request $request) {
-        $from = $request->input('msisdn'); // Customer phone
-        $text = $request->input('text');    // Customer message text
-        $messageId = $request->input('messageId');
+        \Log::info('Vonage Inbound SMS', $request->all());
+
+        $from      = $request->input('msisdn');
+        $text      = $request->input('text');
+        $messageId = $request->input('messageId') ?: $request->input('message-id');
 
         if (!$from || !$text) return response()->json([], 200);
 
-        // 1. Save to DB
+        // Vonage retry par duplicate na bane
+        if ($messageId && SmsLog::where('vonage_message_id', $messageId)->exists()) {
+            return response()->json([], 200);
+        }
+
         $log = SmsLog::create([
-            'phone_number' => $from,
-            'type' => 'incoming',
-            'text' => $text,
+            'phone_number'      => $this->normalizePhone($from),
+            'type'              => 'incoming',
+            'text'              => $text,
             'vonage_message_id' => $messageId,
-            'status' => 'unread'
+            'status'            => 'unread'
         ]);
 
-        // 2. Broadcast via Pusher/Websockets to React immediately
-        $payload = [
-            'id' => $log->id,
-            'type' => 'incoming',
-            'text' => $log->text,
-            'status' => 'unread',
-            'time' => $log->created_at->format('h:i A')
-        ];
-        
-        broadcast(new SmsReceivedEvent($from, $payload))->toOthers();
+        $this->notifySmsActivity($log, 'incoming');
+
+        return response()->json([], 200);
+    }
+
+    // --- Vonage Delivery Receipt (DLR) webhook: sent -> delivered / failed ---
+    // Vonage Dashboard > Settings > SMS settings > "Delivery receipts" me URL:
+    //   https://<your-domain>/api/vonage/sms-status   (POST)
+    public function handleDeliveryReceipt(Request $request) {
+        \Log::info('Vonage SMS Delivery Receipt', $request->all());
+
+        $messageId = $request->input('messageId') ?: $request->input('message-id');
+        $dlr       = strtolower((string) $request->input('status'));
+
+        if (!$messageId) return response()->json([], 200);
+
+        $log = SmsLog::where('vonage_message_id', $messageId)->first();
+        if (!$log) return response()->json([], 200);
+
+        if ($dlr === 'delivered') {
+            $new = 'delivered';
+        } elseif (in_array($dlr, ['failed', 'rejected', 'expired', 'undeliverable', 'unknown'], true)) {
+            $new = 'failed';
+        } else {
+            // accepted / buffered -> abhi 'sent' hi rehne do
+            return response()->json([], 200);
+        }
+
+        if ($log->status === 'delivered') {
+            return response()->json([], 200); // delivered ko downgrade nahi karte
+        }
+
+        $log->status = $new;
+        $log->save();
+
+        $this->notifySmsActivity($log, 'status');
 
         return response()->json([], 200);
     }
@@ -143,12 +245,12 @@ class SmsCommunicationController extends Controller
         ]);
 
         if (!$applicationId || !$privateKeyPath) {
-            throw new \Exception('Vonage application_id ya private_key settings missing hain!');
+            throw new \Exception('Vonage application_id or private_key settings are missing.');
         }
 
         if (!file_exists($privateKeyPath)) {
             \Log::error('Vonage private key file not found', ['path' => $privateKeyPath]);
-            throw new \Exception('Private key file (.key) is path par nahi mili: ' . $privateKeyPath);
+            throw new \Exception('Private key file (.key) not found at path: ' . $privateKeyPath);
         }
 
         $privateKey = file_get_contents($privateKeyPath);
@@ -190,7 +292,7 @@ class SmsCommunicationController extends Controller
 
         if (!openssl_sign($dataToSign, $signature, $privateKey, OPENSSL_ALGO_SHA256)) {
             \Log::error('OpenSSL signing failed', ['openssl_error' => openssl_error_string()]);
-            throw new \Exception('OpenSSL signing failed! Private key check karein.');
+            throw new \Exception('OpenSSL signing failed. Please check the private key.');
         }
 
         $base64UrlSignature = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode($signature));
@@ -224,7 +326,7 @@ class SmsCommunicationController extends Controller
             $privateKeyPath = base_path(config('services.vonage.private_key'));
 
             if (!$applicationId || !file_exists($privateKeyPath)) {
-                throw new \Exception('Application ID ya Private key file missing hai!');
+                throw new \Exception('Application ID or private key file is missing.');
             }
 
             $privateKey = file_get_contents($privateKeyPath);
@@ -300,7 +402,9 @@ class SmsCommunicationController extends Controller
         // CASE 1: OUTBOUND CALL (React App -> External Phone Number)
         // -------------------------------------------------------------
         if (!empty($customData['number'])) {
-            $destinationNumber = $customData['number'];
+            // Digits only; 10-digit US/CA number par country code 1 lagao
+            // (warna 503xxxxxxx jaisa number El Salvador (+503) samjha jata hai).
+            $destinationNumber = ltrim($this->normalizePhone($customData['number']), '+');
 
             \App\Models\CallLog::firstOrCreate(
                 ['conversation_uuid' => $conversationUuid],
@@ -367,7 +471,7 @@ class SmsCommunicationController extends Controller
         } else {
             // Public URL nahi hai -> synchronous eventUrl ke bagair plain connect.
             // Unanswered/declined par NCCO khud agle actions (talk + record) par chala jata hai.
-            \Log::warning('Vonage: connect-fallback URL public https nahi hai, synchronous eventUrl skip. Set VONAGE_WEBHOOK_BASE_URL', [
+            \Log::warning('Vonage: connect-fallback URL is not public https, skipping synchronous eventUrl. Set VONAGE_WEBHOOK_BASE_URL', [
                 'url' => $fallbackUrl,
             ]);
         }
@@ -376,7 +480,7 @@ class SmsCommunicationController extends Controller
         if (!empty($ringbackTone) && $this->isPublicHttps($ringbackTone)) {
             $connectAction['ringbackTone'] = $ringbackTone;
         } elseif (!empty($ringbackTone)) {
-            \Log::warning('Vonage: ringback_tone_url public https nahi hai, skip', ['url' => $ringbackTone]);
+            \Log::warning('Vonage: ringback_tone_url is not public https, skipping', ['url' => $ringbackTone]);
         }
 
         $ncco = [
@@ -735,7 +839,7 @@ class SmsCommunicationController extends Controller
 
                 $targetUuid = $phoneLegUuid ?: $callUuid;
                 if (!$targetUuid) {
-                    return response()->json(['success' => false, 'message' => 'Live call leg nahi mili'], 422);
+                    return response()->json(['success' => false, 'message' => 'Live call leg not found'], 422);
                 }
 
                 $response = Http::withOptions(['verify' => false])
@@ -785,7 +889,7 @@ class SmsCommunicationController extends Controller
                 ], $response->successful() ? 200 : 502);
             }
 
-            return response()->json(['success' => false, 'message' => 'call_uuid / conversation_uuid / phone me se koi aik zaroori hai'], 422);
+            return response()->json(['success' => false, 'message' => 'One of call_uuid, conversation_uuid or phone is required'], 422);
 
         } catch (\Throwable $e) {
             \Log::error('Voicemail drop failed: ' . $e->getMessage());
