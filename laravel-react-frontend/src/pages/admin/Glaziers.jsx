@@ -110,7 +110,7 @@ const Glaziers = () => {
     const isSearching = searchTerm.trim().length > 0;
 
     return (
-        <div className="mg-page container-fluid px-3 py-3 px-md-4">
+        <div className="mg-page container-fluid px-3 py-3 px-md-0">
             {/* ---------------- Page header ---------------- */}
             <div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-3">
                 <div>
@@ -248,7 +248,9 @@ const Glaziers = () => {
             />
 
             <style>{`
-                .mg-page { background-color: #f8f9fa; min-height: 100%; }
+                .mg-page { 
+                    // background-color: #f8f9fa; 
+                    min-height: 100%; }
 
                 /* ===== Add button ===== */
                 .mg-add-btn {

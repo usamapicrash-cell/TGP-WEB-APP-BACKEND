@@ -249,7 +249,7 @@ const AdminCalendar = () => {
     };
 
     return (
-        <div className="cal-page container-fluid px-2 py-2 px-md-3">
+        <div className="cal-page container-fluid px-2 py-2 px-md-0">
             {/* ---------------- Page header ---------------- */}
             <div className="cal-head d-flex align-items-center justify-content-between gap-2 mb-2">
                 <div className="d-flex align-items-center gap-3 flex-wrap">
@@ -382,7 +382,7 @@ const AdminCalendar = () => {
                     height: calc(100dvh - var(--cal-offset));
                     min-height: 460px;
                     display: flex; flex-direction: column;
-                    background-color: #f8f9fa;
+                    // background-color: #f8f9fa;
                 }
                 .cal-head { flex-shrink: 0; }
 

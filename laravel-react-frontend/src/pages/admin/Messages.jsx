@@ -219,7 +219,7 @@ const Messages = () => {
     const resolveAttachment = (att) => (att.startsWith('http') ? att : `${STORAGE_BASE_URL}/${att}`);
 
     return (
-        <div className="ms-page container-fluid px-2 py-2 px-md-3">
+        <div className="ms-page container-fluid px-2 py-2 px-md-0">
             <div className={`ms-shell ${selectedConv ? 'chat-open' : ''}`}>
                 {/* ================= LEFT: conversations ================= */}
                 <aside className="ms-side">
@@ -322,9 +322,9 @@ const Messages = () => {
                                     </div>
                                 </div>
                                 <div className="d-flex align-items-center gap-1 flex-shrink-0">
-                                    <button type="button" className="ms-icon-btn" onClick={() => setShowSketchModal(true)} title="Draw a sketch">
+                                    {/*<button type="button" className="ms-icon-btn" onClick={() => setShowSketchModal(true)} title="Draw a sketch">
                                         <i className="bi bi-pencil"></i>
-                                    </button>
+                                    </button>*/}
                                     <button type="button" className="ms-icon-btn" onClick={() => fileInputRef.current?.click()} title="Attach image">
                                         <i className="bi bi-paperclip"></i>
                                     </button>
@@ -489,7 +489,7 @@ const Messages = () => {
                     height: calc(100vh - var(--ms-offset));
                     height: calc(100dvh - var(--ms-offset));
                     min-height: 420px;
-                    background-color: #f8f9fa;
+                    // background-color: #f8f9fa;
                 }
                 .ms-shell {
                     display: flex; height: 100%; background: #fff; border: 1px solid #eef1f5; border-radius: 18px; overflow: hidden;

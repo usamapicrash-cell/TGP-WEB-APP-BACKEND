@@ -3,6 +3,16 @@ import api from '../../../../api/axios';
 import { notify } from '../../../../utils/notifier';
 import StatusHandler from '../../../../components/StatusHandler';
 import moment from 'moment';
+import { TabStyles, SectionCard, Pill, EmptyState, getInitials, NAVY } from '../../../../components/TabKit';
+
+const NOTE_TYPES = [
+    { name: 'General', icon: 'bi-chat-left-text', tone: 'neutral' },
+    { name: 'Measurement', icon: 'bi-rulers', tone: 'info' },
+    { name: 'Issue', icon: 'bi-exclamation-triangle', tone: 'danger' },
+    { name: 'Follow-up', icon: 'bi-arrow-repeat', tone: 'warning' },
+];
+
+const toneFor = (type) => NOTE_TYPES.find((t) => t.name.toLowerCase() === String(type || '').toLowerCase())?.tone || 'neutral';
 
 const ActivityTab = ({ leadId }) => {
     const [noteText, setNoteText] = useState("");
@@ -11,8 +21,6 @@ const ActivityTab = ({ leadId }) => {
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState(null);
-
-    const noteTypes = ["General", "Measurement", "Issue", "Follow-up"];
 
     const fetchLogs = async () => {
         try {
@@ -29,6 +37,7 @@ const ActivityTab = ({ leadId }) => {
 
     useEffect(() => {
         if (leadId) fetchLogs();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [leadId]);
 
     const handleAddNote = async () => {
@@ -42,7 +51,7 @@ const ActivityTab = ({ leadId }) => {
             setNoteText("");
             notify.success("Note added!");
             fetchLogs();
-            
+
         } catch (err) {
             notify.error("Failed to add note");
         } finally {
@@ -51,104 +60,90 @@ const ActivityTab = ({ leadId }) => {
     };
 
     return (
-        <div className="animate__animated animate__fadeIn">
-            {/* Input Section */}
-            <div className="card border-0 shadow-sm mb-4" style={{ borderRadius: '12px' }}>
-                <div className="card-body p-3 p-md-4">
-                    <h6 className="fw-bold mb-2">Internal Notes</h6>
-                    <textarea 
-                        className="form-control border-0 bg-light p-3 mb-3" 
-                        rows="4"
-                        placeholder="Add a new observation..."
-                        value={noteText}
-                        onChange={(e) => setNoteText(e.target.value)}
-                        style={{ fontSize: '14px', resize: 'vertical' }}
-                    ></textarea>
+        <div className="d-flex flex-column gap-3 animate__animated animate__fadeIn">
+            <TabStyles />
+            <style>{`
+                .nt-input {
+                    width: 100%; border: 1.5px solid #e5e9f0; background: #f8fafc; border-radius: 12px; padding: 12px 14px;
+                    font-size: .88rem; color: #334155; resize: vertical; outline: 0; transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
+                }
+                .nt-input:focus { border-color: ${NAVY}; background: #fff; box-shadow: 0 0 0 3px rgba(43,58,103,.08); }
+                .nt-type {
+                    height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid #e5e9f0; background: #fff; color: #64748b;
+                    display: inline-flex; align-items: center; gap: 6px; font-size: .76rem; font-weight: 600; cursor: pointer; transition: all .15s ease;
+                }
+                .nt-type:hover { border-color: #cbd5e1; color: #334155; }
+                .nt-type.active { background: ${NAVY}; border-color: ${NAVY}; color: #fff; }
+                .nt-line { position: relative; padding-left: 26px; }
+                .nt-line::before { content: ''; position: absolute; left: 16px; top: 38px; bottom: -18px; width: 2px; background: #eef1f5; }
+                .nt-entry:last-child .nt-line::before, .nt-entry:last-child.nt-line::before { display: none; }
+            `}</style>
 
-                    {/* Properly Aligned Actions Bar */}
-                    <div className="d-flex flex-column flex-md-row justify-content-between align-items-stretch align-items-md-center gap-3">
-                        {/* Type Select Pills */}
-                        <div className="d-flex flex-wrap align-items-center gap-2">
-                            {noteTypes.map((type) => (
-                                <button
-                                    key={type}
-                                    type="button"
-                                    onClick={() => setSelectedType(type)}
-                                    className={`btn btn-sm px-3 py-1 rounded-pill border-0 fw-semibold ${
-                                        selectedType === type 
-                                            ? 'text-white' 
-                                            : 'bg-light text-muted'
-                                    }`}
-                                    style={{ 
-                                        fontSize: '12px',
-                                        backgroundColor: selectedType === type ? '#2b3a67' : undefined 
-                                    }}
-                                >
-                                    {type}
-                                </button>
+            {/* Composer */}
+            <SectionCard icon="bi-journal-text" title="Internal Notes" subtitle="Only your team can see these notes">
+                <textarea
+                    className="nt-input"
+                    rows="4"
+                    placeholder="Add a new observation..."
+                    value={noteText}
+                    onChange={(e) => setNoteText(e.target.value)}
+                ></textarea>
+
+                <div className="d-flex flex-column flex-md-row justify-content-between align-items-stretch align-items-md-center gap-3 mt-3">
+                    <div className="d-flex flex-wrap align-items-center gap-2">
+                        {NOTE_TYPES.map((type) => (
+                            <button
+                                key={type.name}
+                                type="button"
+                                onClick={() => setSelectedType(type.name)}
+                                className={`nt-type ${selectedType === type.name ? 'active' : ''}`}
+                            >
+                                <i className={`bi ${type.icon}`}></i> {type.name}
+                            </button>
+                        ))}
+                    </div>
+
+                    <button
+                        type="button"
+                        className="tk-btn tk-btn-primary align-self-end align-self-md-auto"
+                        onClick={handleAddNote}
+                        disabled={saving || !noteText.trim()}
+                        style={{ minWidth: '130px' }}
+                    >
+                        {saving ? <span className="spinner-border spinner-border-sm"></span> : <i className="bi bi-plus-lg"></i>}
+                        {saving ? 'Saving...' : 'Add Note'}
+                    </button>
+                </div>
+            </SectionCard>
+
+            {/* Timeline */}
+            <SectionCard icon="bi-clock-history" title="Activity" subtitle={`${activityLogs.length} ${activityLogs.length === 1 ? 'note' : 'notes'}`}>
+                <StatusHandler loading={loading} error={error} data={activityLogs} loadingText="Loading Notes">
+                    {activityLogs.length === 0 ? (
+                        <EmptyState icon="bi-journal" title="No notes yet" text="No activities logged yet." />
+                    ) : (
+                        <div className="d-flex flex-column gap-3">
+                            {activityLogs.map((log) => (
+                                <div key={log.id} className="d-flex gap-3">
+                                    <span className="tk-avatar">{getInitials(log.user?.name || 'System')}</span>
+                                    <div className="flex-grow-1" style={{ minWidth: 0 }}>
+                                        <div className="d-flex align-items-center flex-wrap gap-2 mb-2">
+                                            <span className="fw-bold text-dark" style={{ fontSize: '.85rem' }}>{log.user?.name || 'System'}</span>
+                                            <Pill tone={toneFor(log.type)}>{log.type}</Pill>
+                                            <span className="text-muted" style={{ fontSize: '.74rem' }}>
+                                                {moment(log.created_at).format('MMM DD, YYYY - hh:mm A')}
+                                            </span>
+                                        </div>
+                                        <div className="tk-tile" style={{ padding: '12px 14px', fontSize: '.85rem', color: '#475569', wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}>
+                                            {log.content}
+                                        </div>
+                                    </div>
+                                </div>
                             ))}
                         </div>
-
-                        {/* Submit Button - Fixed Auto-width */}
-                        <button 
-                            className="btn btn-primary btn-sm px-4 py-2 fw-bold align-self-end align-self-md-auto"
-                            onClick={handleAddNote}
-                            disabled={saving}
-                            style={{ 
-                                backgroundColor: '#2b3a67', 
-                                borderColor: '#2b3a67',
-                                borderRadius: '6px', 
-                                minWidth: '130px',
-                                whiteSpace: 'nowrap'
-                            }}
-                        >
-                            {saving ? 'Saving...' : '+ Add Note'}
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            {/* Logs List Container */}
-            <StatusHandler loading={loading} error={error} data={activityLogs} loadingText="Loading Notes">
-                <div className="ps-2 pe-1">
-                    {activityLogs.length === 0 ? (
-                        <p className="text-muted small ps-2">No activities logged yet.</p>
-                    ) : (
-                        activityLogs.map((log) => (
-                            <div key={log.id} className="mb-4 border-start border-2 ps-3 ps-md-4 position-relative">
-                                {/* Timeline Indicator Dot */}
-                                <div className="position-absolute" style={{ 
-                                    left: '-7px', 
-                                    top: '2px', 
-                                    width: '12px', 
-                                    height: '12px', 
-                                    backgroundColor: '#2b3a67', 
-                                    borderRadius: '50%' 
-                                }}></div>
-                                
-                                <div className="d-flex align-items-center gap-2 mb-1">
-                                    <span className="badge bg-light text-dark border-0 fw-semibold" style={{ fontSize: '10px' }}>
-                                        {log.type?.toUpperCase()}
-                                    </span>
-                                </div>
-
-                                <div className="small mb-2 d-flex flex-wrap align-items-center gap-1" style={{ fontSize: '12px' }}>
-                                    <span className="fw-bold text-dark">{log.user?.name || 'System'}</span>
-                                    <span className="text-muted d-none d-sm-inline">•</span>
-                                    <span className="text-muted d-block d-sm-inline w-100 w-sm-auto" style={{ fontSize: '11px' }}>
-                                        {moment(log.created_at).format('MMM DD, YYYY - hh:mm A')}
-                                    </span>
-                                </div>
-
-                                {/* Content Box */}
-                                <div className="text-muted small bg-light p-3 rounded-3 w-100" style={{ wordBreak: 'break-word', fontSize: '13px' }}>
-                                    {log.content}
-                                </div>
-                            </div>
-                        ))
                     )}
-                </div>
-            </StatusHandler>
+                </StatusHandler>
+            </SectionCard>
         </div>
     );
 };

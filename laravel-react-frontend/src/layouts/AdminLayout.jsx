@@ -6,6 +6,17 @@ import api from '../api/axios';
 import { useCall } from '../context/CallingContext';
 import VoicemailPlayer from '../components/VoicemailPlayer';
 
+const NAVY = '#34497e';
+const COLLAPSE_KEY = 'tgp_sidebar_collapsed';
+
+const readCollapsed = () => {
+    try {
+        return localStorage.getItem(COLLAPSE_KEY) === '1';
+    } catch (e) {
+        return false;
+    }
+};
+
 const AdminLayout = () => {
     const { user } = useSelector((state) => state.auth);
     const {
@@ -22,13 +33,15 @@ const AdminLayout = () => {
     const [showMissedCalls, setShowMissedCalls] = useState(false);
     const [notifications, setNotifications] = useState([]);
     const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+    const [isCollapsed, setIsCollapsed] = useState(readCollapsed); // yaad rakhta hai
+    const [faviconError, setFaviconError] = useState(false);
 
     // QuickBooks Status & Dropdown States
     const [isQbConnected, setIsQbConnected] = useState(false);
     const [showQbDropdown, setShowQbDropdown] = useState(false);
     const [qbLoading, setQbLoading] = useState(false);
 
-    // Dynamic Safe API Base URL (Safe for Vite without process.env crash)
+    // Dynamic Safe API Base URL
     const getApiBaseUrl = () => {
         if (api.defaults?.baseURL) return api.defaults.baseURL;
         if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) {
@@ -70,7 +83,14 @@ const AdminLayout = () => {
         return () => clearInterval(interval);
     }, []);
 
-    // Missed-calls dropdown band hote hi dekhi hui calls top bar se hat jati hain (history Dialer me rehti hai)
+    // Collapse state save
+    useEffect(() => {
+        try {
+            localStorage.setItem(COLLAPSE_KEY, isCollapsed ? '1' : '0');
+        } catch (e) { /* ignore */ }
+    }, [isCollapsed]);
+
+    // Dismiss seen missed calls when dropdown closes
     useEffect(() => {
         if (!showMissedCalls) dismissSeenMissedCalls();
     }, [showMissedCalls]);
@@ -85,6 +105,18 @@ const AdminLayout = () => {
         window.addEventListener('click', closeDropdowns);
         return () => window.removeEventListener('click', closeDropdowns);
     }, []);
+
+    // Lock body scroll when mobile sidebar is open
+    useEffect(() => {
+        if (isMobileSidebarOpen) {
+            document.body.style.overflow = 'hidden';
+        } else {
+            document.body.style.overflow = '';
+        }
+        return () => {
+            document.body.style.overflow = '';
+        };
+    }, [isMobileSidebarOpen]);
 
     const handleNotificationClick = async (n) => {
         if (!n.read) {
@@ -140,16 +172,16 @@ const AdminLayout = () => {
     };
 
     const navItems = [
-        { label: 'DASHBOARD', icon: 'grid', path: '/admin/dashboard' },
-        { label: 'LEADS & QUOTES', icon: 'file-earmark-text', path: '/admin/leads' },
-        { label: 'WORK ORDERS', icon: 'briefcase', path: '/admin/work-orders' },
-        { label: 'CALENDAR', icon: 'calendar3', path: '/admin/calendar' },
-        { label: 'GLAZIERS CHAT', icon: 'chat-dots', path: '/admin/messages' },
-        { label: 'PURCHASE ORDER', icon: 'cart-check', path: '/admin/purchase-order' },
-        { label: 'GLAZIERS', icon: 'person-badge', path: '/admin/glaziers' },
-        { label: 'SUPPLIERS', icon: 'truck', path: '/admin/suppliers' },
-        { label: 'PROFILE', icon: 'person-circle', path: '/admin/profile' },
-        { label: 'DIALER', icon: 'telephone', path: '/admin/dialer' },
+        { label: 'Dashboard', icon: 'grid-1x2', activeIcon: 'grid-1x2-fill', path: '/admin/dashboard', group: 'MAIN' },
+        { label: 'Leads & Quotes', icon: 'file-earmark-text', activeIcon: 'file-earmark-text-fill', path: '/admin/leads', group: 'MAIN' },
+        { label: 'Work Orders', icon: 'briefcase', activeIcon: 'briefcase-fill', path: '/admin/work-orders', group: 'MAIN' },
+        { label: 'Calendar', icon: 'calendar3', activeIcon: 'calendar3', path: '/admin/calendar', group: 'MAIN' },
+        { label: 'Purchase Order', icon: 'cart-check', activeIcon: 'cart-check-fill', path: '/admin/purchase-order', group: 'OPERATIONS' },
+        { label: 'Glaziers', icon: 'person-badge', activeIcon: 'person-badge-fill', path: '/admin/glaziers', group: 'OPERATIONS' },
+        { label: 'Suppliers', icon: 'truck', activeIcon: 'truck', path: '/admin/suppliers', group: 'OPERATIONS' },
+        { label: 'Glaziers Chat', icon: 'chat-dots', activeIcon: 'chat-dots-fill', path: '/admin/messages', group: 'COMMUNICATION' },
+        { label: 'Dialer', icon: 'telephone', activeIcon: 'telephone-fill', path: '/admin/dialer', group: 'COMMUNICATION' },
+        { label: 'Profile', icon: 'person-circle', activeIcon: 'person-circle', path: '/admin/profile', group: 'ACCOUNT' },
     ];
 
     const checkIsActive = (itemPath) => {
@@ -164,91 +196,188 @@ const AdminLayout = () => {
     const getFallbackTitle = () => {
         const pathSegments = location.pathname.split('/').filter(Boolean);
         const lastSegment = pathSegments[pathSegments.length - 1];
-        if (!lastSegment || lastSegment === 'admin') return 'DASHBOARD';
-        return lastSegment.replace(/-/g, ' ').toUpperCase();
+        if (!lastSegment || lastSegment === 'admin') return 'Dashboard';
+        return lastSegment.replace(/-/g, ' ');
     };
 
     const currentNavItem = navItems.find(item => checkIsActive(item.path));
     const pageTitle = currentNavItem ? currentNavItem.label : getFallbackTitle();
     const unreadCount = notifications.filter(n => !n.read).length;
 
+    const userNameText = typeof user?.name === 'string' && user.name.trim()
+        ? user.name
+        : 'Alice Admin';
+
+    const userRoleText = typeof user?.role === 'string'
+        ? user.role
+        : (user?.role?.name || 'Administrator');
+
+    const userInitials = userNameText
+        .split(' ')
+        .filter(Boolean)
+        .map(n => n[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase() || 'AA';
+
     useEffect(() => {
         setIsMobileSidebarOpen(false);
     }, [location.pathname]);
 
+    const groupedNav = [
+        { title: 'Overview', items: navItems.filter(i => i.group === 'MAIN') },
+        { title: 'Operations', items: navItems.filter(i => i.group === 'OPERATIONS') },
+        { title: 'Communication', items: navItems.filter(i => i.group === 'COMMUNICATION') },
+        { title: 'Settings', items: navItems.filter(i => i.group === 'ACCOUNT') },
+    ];
+
+    // Mobile par sidebar hamesha full (expanded) dikhe
+    const showLabels = !isCollapsed || isMobileSidebarOpen;
+
     return (
-        <div className="d-flex" style={{ backgroundColor: '#f8f9fa', minHeight: '100vh' }}>
+        <div className="tgp-layout-root">
 
             {/* MOBILE OVERLAY BACKDROP */}
             {isMobileSidebarOpen && (
                 <div
-                    className="mobile-backdrop d-md-none"
+                    className="tgp-mobile-backdrop d-lg-none"
                     onClick={() => setIsMobileSidebarOpen(false)}
                 />
             )}
 
             {/* SIDEBAR */}
-            <nav className={`admin-sidebar bg-white shadow-sm d-flex flex-column ${isMobileSidebarOpen ? 'mobile-open' : ''}`}>
-                <div className="p-3 border-bottom d-flex justify-content-between align-items-center">
-                    <h5 className="fw-bold mb-0" style={{ color: '#34497e' }}>The Glass People</h5>
-                    <button
-                        className="btn btn-sm d-md-none text-muted p-0"
-                        onClick={() => setIsMobileSidebarOpen(false)}
-                    >
-                        <i className="bi bi-x-lg fs-5"></i>
-                    </button>
-                </div>
+            <aside className={`tgp-sidebar ${isCollapsed ? 'is-collapsed' : ''} ${isMobileSidebarOpen ? 'mobile-open' : ''}`}>
 
-                <div className="flex-grow-1 px-3 mt-3 overflow-auto">
-                    {navItems.map((item) => {
-                        const isActive = checkIsActive(item.path);
-                        return (
-                            <Link
-                                key={item.path}
-                                to={item.path}
-                                className={`nav-link mb-1 d-flex align-items-center rounded ${isActive ? 'active' : ''}`}
-                                style={{
-                                    padding: '12px 15px',
-                                    fontSize: '0.8rem',
-                                    fontWeight: '600',
-                                    color: isActive ? '#fff' : '#6c757d',
-                                    backgroundColor: isActive ? '#34497e' : 'transparent',
-                                    transition: '0.3s'
-                                }}
-                            >
-                                <i className={`bi bi-${item.icon} me-3 fs-6`}></i>
-                                {item.label}
-                            </Link>
-                        );
-                    })}
-                </div>
+                {/* Edge toggle: sidebar ke kinare par floating round button */}
+                <button
+                    type="button"
+                    className="tgp-edge-toggle d-none d-lg-flex"
+                    onClick={() => setIsCollapsed(!isCollapsed)}
+                    title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                    aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                >
+                    <i className={`bi bi-chevron-${isCollapsed ? 'right' : 'left'}`}></i>
+                </button>
 
-                <div className="p-3 border-top mt-auto bg-light-subtle">
-                    <Link to="/admin/profile" className="d-flex align-items-center mb-3 px-2 text-decoration-none" style={{ color: 'inherit' }}>
-                        <div className="bg-primary-subtle text-primary rounded-circle d-flex align-items-center justify-content-center fw-bold me-2" style={{ width: '35px', height: '35px', fontSize: '0.8rem' }}>
-                            {user?.name ? user.name.split(' ').map(n => n[0]).join('').toUpperCase() : 'A'}
+                {/* BRAND HEADER */}
+                <div className="tgp-sidebar-header">
+                    <Link to="/admin/dashboard" className="tgp-brand text-decoration-none">
+                        <div className="tgp-brand-logo">
+                            {!faviconError ? (
+                                <img
+                                    src="/favicon.png"
+                                    alt="The Glass People"
+                                    className="tgp-brand-img"
+                                    onError={() => setFaviconError(true)}
+                                />
+                            ) : (
+                                <i className="bi bi-layers-half"></i>
+                            )}
                         </div>
-                        <div className="flex-grow-1 overflow-hidden">
-                            <h6 className="mb-0 text-truncate" style={{ fontSize: '0.85rem', fontWeight: 'bold' }}>{user?.name || 'Admin Manager'}</h6>
-                        </div>
+                        {showLabels && (
+                            <div className="tgp-brand-text">
+                                <span className="tgp-brand-name">The Glass People</span>
+                                <span className="tgp-brand-sub">Admin workspace</span>
+                            </div>
+                        )}
                     </Link>
-                    <button onClick={handleLogout} className="btn btn-primary w-100 py-2 fw-semibold d-flex align-items-center justify-content-center" style={{ backgroundColor: '#34497e', border: 'none', borderRadius: '8px', fontSize: '0.85rem' }}>
-                        <i className="bi bi-box-arrow-right me-2"></i> Logout
+
+                    {/* Mobile Close Button */}
+                    <button
+                        type="button"
+                        className="tgp-mobile-close d-lg-none"
+                        onClick={() => setIsMobileSidebarOpen(false)}
+                        aria-label="Close menu"
+                    >
+                        <i className="bi bi-x-lg"></i>
                     </button>
                 </div>
-            </nav>
+
+                {/* NAVIGATION LINKS */}
+                <nav className="tgp-sidebar-nav">
+                    {groupedNav.map((section) => (
+                        <div key={section.title} className="tgp-nav-section">
+                            {showLabels ? (
+                                <div className="tgp-nav-section-title">{section.title}</div>
+                            ) : (
+                                <div className="tgp-nav-divider" />
+                            )}
+                            {section.items.map((item) => {
+                                const isActive = checkIsActive(item.path);
+                                const showBadge = item.path === '/admin/dialer' && unreadMissedCount > 0;
+                                return (
+                                    <Link
+                                        key={item.path}
+                                        to={item.path}
+                                        title={!showLabels ? item.label : ''}
+                                        className={`tgp-nav-link ${isActive ? 'active' : ''}`}
+                                    >
+                                        <span className="tgp-nav-icon">
+                                            <i className={`bi bi-${isActive ? item.activeIcon : item.icon}`}></i>
+                                            {showBadge && !showLabels && <span className="tgp-nav-pip"></span>}
+                                        </span>
+                                        {showLabels && (
+                                            <span className="tgp-nav-label">{item.label}</span>
+                                        )}
+                                        {showLabels && showBadge && (
+                                            <span className="tgp-nav-badge">{unreadMissedCount}</span>
+                                        )}
+                                    </Link>
+                                );
+                            })}
+                        </div>
+                    ))}
+                </nav>
+
+                {/* SIDEBAR FOOTER (PROFILE + LOGOUT) */}
+                <div className="tgp-sidebar-footer">
+                    <Link
+                        to="/admin/profile"
+                        className="tgp-user-card text-decoration-none"
+                        title={userNameText}
+                    >
+                        <div className="tgp-user-avatar">
+                            {userInitials}
+                            <span className="tgp-online-indicator"></span>
+                        </div>
+                        {showLabels && (
+                            <div className="tgp-user-info">
+                                <div className="tgp-user-name">{userNameText}</div>
+                                <div className="tgp-user-role">{userRoleText}</div>
+                            </div>
+                        )}
+                    </Link>
+
+                    <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="tgp-logout-btn"
+                        title="Logout"
+                        aria-label="Logout"
+                    >
+                        <i className="bi bi-box-arrow-right"></i>
+                    </button>
+                </div>
+            </aside>
 
             {/* MAIN CONTENT AREA */}
-            <main className="admin-main-wrapper flex-grow-1">
-                <header className="d-flex justify-content-between align-items-center border-bottom bg-white gap-2" style={{ padding: '9px 15px', position: 'sticky', top: 0, zIndex: 999 }}>
-                    <div className="d-flex align-items-center gap-2 overflow-hidden">
+            <main className={`tgp-main-wrapper ${isCollapsed ? 'sidebar-collapsed' : ''}`}>
+
+                {/* TOPBAR HEADER */}
+                <header className="tgp-topbar">
+                    <div className="d-flex align-items-center gap-3 overflow-hidden">
                         <button
-                            className="btn btn-light d-md-none border-0 p-1 px-2 flex-shrink-0"
+                            type="button"
+                            className="tgp-hamburger-btn d-lg-none"
                             onClick={() => setIsMobileSidebarOpen(true)}
+                            aria-label="Open navigation"
                         >
-                            <i className="bi bi-list fs-3 text-dark"></i>
+                            <i className="bi bi-list"></i>
                         </button>
-                        <h5 className="fw-bold mb-0 text-dark text-truncate">{pageTitle}</h5>
+
+                        <div className="overflow-hidden">
+                            <h1 className="tgp-page-title text-truncate">{pageTitle}</h1>
+                        </div>
                     </div>
 
                     <div className="d-flex align-items-center gap-2 gap-sm-3 flex-shrink-0">
@@ -256,28 +385,26 @@ const AdminLayout = () => {
                         {/* --- QUICKBOOKS STATUS & DROPDOWN --- */}
                         <div className="position-relative" onClick={(e) => e.stopPropagation()}>
                             <button
-                                className={`btn btn-sm d-flex align-items-center gap-2 px-2 px-sm-3 py-1 fw-semibold ${
-                                    isQbConnected
-                                        ? 'btn-outline-success bg-success-subtle text-success border-success-subtle'
-                                        : 'btn-outline-danger bg-danger-subtle text-danger border-danger-subtle'
-                                }`}
-                                style={{ borderRadius: '20px', fontSize: '0.75rem', transition: 'all 0.2s ease' }}
+                                type="button"
+                                className={`tgp-qb-pill ${isQbConnected ? 'connected' : 'disconnected'}`}
                                 onClick={() => {
                                     setShowQbDropdown(!showQbDropdown);
                                     setShowMissedCalls(false);
                                     setShowNotifications(false);
                                 }}
                             >
-                                <span className={`rounded-circle d-inline-block ${isQbConnected ? 'bg-success' : 'bg-danger'}`} style={{ width: '8px', height: '8px' }}></span>
-                                <span className="d-none d-md-inline">QB: {isQbConnected ? 'Connected' : 'Action Required'}</span>
-                                <span className="d-inline d-md-none">QB</span>
-                                <i className={`bi bi-chevron-${showQbDropdown ? 'up' : 'down'}`} style={{ fontSize: '0.7rem' }}></i>
+                                <span className={`tgp-status-dot ${isQbConnected ? 'bg-success' : 'bg-danger'}`}></span>
+                                <span className="d-none d-sm-inline">QB: {isQbConnected ? 'Connected' : 'Action Required'}</span>
+                                <span className="d-inline d-sm-none">QB</span>
+                                <i className={`bi bi-chevron-${showQbDropdown ? 'up' : 'down'}`} style={{ fontSize: '0.68rem' }}></i>
                             </button>
 
                             {showQbDropdown && (
-                                <div className="position-absolute end-0 mt-2 shadow-lg border rounded-3 bg-white p-3 dropdown-3d topbar-dropdown" style={{ width: '280px', zIndex: 1100, top: '100%' }}>
+                                <div className="tgp-dropdown tgp-topbar-dropdown" style={{ width: '290px' }}>
                                     <div className="d-flex align-items-center gap-2 border-bottom pb-2 mb-3">
-                                        <i className="bi bi-journal-text fs-4 text-success"></i>
+                                        <div className="tgp-dropdown-icon-box bg-success-subtle text-success">
+                                            <i className="bi bi-journal-text fs-5"></i>
+                                        </div>
                                         <div>
                                             <h6 className="fw-bold mb-0 text-dark" style={{ fontSize: '0.88rem' }}>QuickBooks Online</h6>
                                             <small className="text-muted" style={{ fontSize: '0.72rem' }}>Invoice & Payment Sync</small>
@@ -286,29 +413,30 @@ const AdminLayout = () => {
 
                                     {isQbConnected ? (
                                         <div>
-                                            <div className="alert alert-success border-0 p-2 mb-3 d-flex align-items-center gap-2" style={{ borderRadius: '8px', fontSize: '0.78rem' }}>
+                                            <div className="alert alert-success border-0 p-2 mb-2 d-flex align-items-center gap-2" style={{ borderRadius: '10px', fontSize: '0.78rem' }}>
                                                 <i className="bi bi-check-circle-fill text-success fs-6"></i>
                                                 <span>Your QuickBooks account is active and synced.</span>
                                             </div>
                                             <button
                                                 className="d-none btn btn-outline-danger btn-sm w-100 fw-semibold py-2 d-flex align-items-center justify-content-center gap-2"
-                                                style={{ borderRadius: '8px' }}
+                                                style={{ borderRadius: '10px' }}
                                                 onClick={handleQbDisconnect}
                                                 disabled={qbLoading}
                                             >
                                                 {qbLoading && <span className="spinner-border spinner-border-sm" role="status"></span>}
+                                                Disconnect QuickBooks
                                             </button>
                                         </div>
                                     ) : (
                                         <div>
-                                            <div className="alert alert-warning border-0 p-2 mb-3 d-flex align-items-center gap-2" style={{ borderRadius: '8px', fontSize: '0.78rem' }}>
+                                            <div className="alert alert-warning border-0 p-2 mb-3 d-flex align-items-center gap-2" style={{ borderRadius: '10px', fontSize: '0.78rem' }}>
                                                 <i className="bi bi-exclamation-triangle-fill text-warning fs-6"></i>
                                                 <span>Token expired or disconnected. Re-authenticate to resume sync.</span>
                                             </div>
                                             <a
                                                 href={`${apiBaseUrl}/quickbooks/connect`}
                                                 className="btn btn-success btn-sm w-100 fw-semibold py-2 d-flex align-items-center justify-content-center gap-2 text-decoration-none"
-                                                style={{ backgroundColor: '#2ca01c', border: 'none', borderRadius: '8px' }}
+                                                style={{ backgroundColor: '#2ca01c', border: 'none', borderRadius: '10px' }}
                                             >
                                                 <i className="bi bi-plug-fill"></i> Connect QuickBooks
                                             </a>
@@ -318,12 +446,11 @@ const AdminLayout = () => {
                             )}
                         </div>
 
-                        {/* --- SEPARATE MISSED CALLS & VOICEMAILS BUTTON + DROPDOWN --- */}
+                        {/* --- MISSED CALLS & VOICEMAILS --- */}
                         <div className="position-relative" onClick={(e) => e.stopPropagation()}>
                             <button
                                 type="button"
-                                className="bg-light rounded-circle border-0 position-relative d-flex align-items-center justify-content-center"
-                                style={{ cursor: 'pointer', transition: '0.2s', width: '38px', height: '38px' }}
+                                className="tgp-icon-btn"
                                 title="Missed Calls & Voicemails"
                                 onClick={() => {
                                     const willOpen = !showMissedCalls;
@@ -335,38 +462,27 @@ const AdminLayout = () => {
                                     }
                                 }}
                             >
-                                <i className="bi bi-telephone-x fs-5 text-dark"></i>
+                                <i className="bi bi-telephone-x"></i>
                                 {unreadMissedCount > 0 && (
-                                    <span
-                                        className="position-absolute badge rounded-pill bg-danger border border-light"
-                                        style={{ top: '-4px', right: '-6px', fontSize: '0.62rem' }}
-                                    >
-                                        {unreadMissedCount}
-                                    </span>
+                                    <span className="tgp-badge bg-danger">{unreadMissedCount}</span>
                                 )}
                             </button>
 
                             {showMissedCalls && (
-                                <div
-                                    className="position-absolute end-0 mt-2 shadow-lg border rounded-3 bg-white overflow-hidden dropdown-3d topbar-dropdown"
-                                    style={{ width: '330px', zIndex: 1100, top: '100%' }}
-                                >
-                                    <div className="p-3 border-bottom d-flex justify-content-between align-items-center bg-light">
-                                        <div className="d-flex align-items-center gap-2">
-                                            {/*<i className="bi bi-telephone-x-fill text-danger"></i>*/}
-                                            <h6 className="mb-0 fw-bold small text-dark">Missed Calls & Voicemails</h6>
-                                        </div>
-                                        {/*<button
+                                <div className="tgp-dropdown tgp-topbar-dropdown p-0 overflow-hidden" style={{ width: '335px' }}>
+                                    <div className="p-3 border-bottom d-flex justify-content-between align-items-center" style={{ backgroundColor: '#f8fafc' }}>
+                                        <h6 className="mb-0 fw-bold small text-dark">Missed Calls & Voicemails</h6>
+                                        <button
                                             type="button"
                                             className="btn btn-link btn-sm p-0 text-decoration-none fw-semibold"
-                                            style={{ fontSize: '0.72rem' }}
+                                            style={{ fontSize: '0.74rem', color: NAVY }}
                                             onClick={() => {
                                                 setShowMissedCalls(false);
                                                 navigate('/admin/dialer');
                                             }}
                                         >
-                                            Open Dialer
-                                        </button>*/}
+                                            Open Dialer →
+                                        </button>
                                     </div>
 
                                     <div style={{ maxHeight: '340px', overflowY: 'auto' }}>
@@ -428,12 +544,11 @@ const AdminLayout = () => {
                             )}
                         </div>
 
-                        {/* --- SEPARATE NOTIFICATIONS BELL & DROPDOWN --- */}
+                        {/* --- NOTIFICATIONS BELL --- */}
                         <div className="position-relative" onClick={(e) => e.stopPropagation()}>
                             <button
                                 type="button"
-                                className="bg-light rounded-circle border-0 position-relative d-flex align-items-center justify-content-center"
-                                style={{ cursor: 'pointer', transition: '0.2s', width: '38px', height: '38px' }}
+                                className="tgp-icon-btn"
                                 title="Notifications"
                                 onClick={() => {
                                     setShowNotifications(!showNotifications);
@@ -441,28 +556,20 @@ const AdminLayout = () => {
                                     setShowQbDropdown(false);
                                 }}
                             >
-                                <i className="bi bi-bell fs-5 text-muted"></i>
+                                <i className="bi bi-bell"></i>
                                 {unreadCount > 0 && (
-                                    <span
-                                        className="position-absolute badge rounded-pill bg-primary border border-light"
-                                        style={{ top: '-4px', right: '-6px', fontSize: '0.62rem' }}
-                                    >
-                                        {unreadCount}
-                                    </span>
+                                    <span className="tgp-badge" style={{ backgroundColor: NAVY }}>{unreadCount}</span>
                                 )}
                             </button>
 
                             {showNotifications && (
-                                <div
-                                    className="position-absolute end-0 mt-2 shadow-lg border rounded-3 bg-white overflow-hidden dropdown-3d topbar-dropdown"
-                                    style={{ width: '320px', zIndex: 1100, top: '100%' }}
-                                >
-                                    <div className="p-3 border-bottom d-flex justify-content-between align-items-center bg-light">
+                                <div className="tgp-dropdown tgp-topbar-dropdown p-0 overflow-hidden" style={{ width: '325px' }}>
+                                    <div className="p-3 border-bottom d-flex justify-content-between align-items-center" style={{ backgroundColor: '#f8fafc' }}>
                                         <h6 className="mb-0 fw-bold small text-dark">Notifications</h6>
                                         {unreadCount > 0 && (
                                             <span
-                                                className="text-primary small fw-semibold"
-                                                style={{ cursor: 'pointer', fontSize: '0.75rem' }}
+                                                className="small fw-semibold"
+                                                style={{ cursor: 'pointer', fontSize: '0.74rem', color: NAVY }}
                                                 onClick={markAllRead}
                                             >
                                                 Mark all as read
@@ -476,12 +583,17 @@ const AdminLayout = () => {
                                                 <div
                                                     key={n.id}
                                                     onClick={() => handleNotificationClick(n)}
-                                                    className={`p-3 border-bottom d-flex gap-3 ${!n.read ? 'bg-light' : ''}`}
-                                                    style={{ transition: '0.2s', cursor: 'pointer' }}
+                                                    className="p-3 border-bottom d-flex gap-3 tgp-notif-item"
+                                                    style={{ backgroundColor: !n.read ? '#f4f7fc' : '#fff', cursor: 'pointer' }}
                                                 >
                                                     <div
-                                                        className={`rounded-circle d-flex align-items-center justify-content-center flex-shrink-0 ${!n.read ? 'bg-primary text-white' : 'bg-secondary-subtle text-muted'}`}
-                                                        style={{ width: '36px', height: '36px' }}
+                                                        className="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
+                                                        style={{
+                                                            width: '36px',
+                                                            height: '36px',
+                                                            backgroundColor: !n.read ? NAVY : '#f1f5f9',
+                                                            color: !n.read ? '#fff' : '#64748b'
+                                                        }}
                                                     >
                                                         <i className={`bi bi-${n.type === 'appointment' ? 'calendar-event' : 'file-earmark-plus'}`}></i>
                                                     </div>
@@ -492,7 +604,9 @@ const AdminLayout = () => {
                                                         </div>
                                                         <p className="mb-0 text-muted small text-truncate" style={{ fontSize: '0.75rem' }}>{n.msg}</p>
                                                     </div>
-                                                    {!n.read && <div className="bg-primary rounded-circle mt-2 flex-shrink-0" style={{ width: '8px', height: '8px' }}></div>}
+                                                    {!n.read && (
+                                                        <div className="rounded-circle mt-2 flex-shrink-0" style={{ width: '8px', height: '8px', backgroundColor: NAVY }}></div>
+                                                    )}
                                                 </div>
                                             ))
                                         ) : (
@@ -509,69 +623,356 @@ const AdminLayout = () => {
                     </div>
                 </header>
 
-                <div className="p-3 p-md-4">
+                {/* PAGE OUTLET */}
+                <div className="tgp-content-body">
                     <Outlet />
                 </div>
             </main>
 
-            {/* STYLES */}
+            {/* THEME-MATCHED STYLES */}
             <style>{`
-                .admin-sidebar {
-                    width: 260px;
+                :root {
+                    --tgp-navy: #34497e;
+                    --tgp-navy-dark: #283863;
+                    --tgp-navy-soft: rgba(43, 58, 103, 0.08);
+                    --tgp-bg: #f8f9fa;
+                    --tgp-border: #eef1f5;
+                    --tgp-text-main: #393a3d;
+                    --tgp-text-muted: #64748b;
+                    --tgp-sidebar-w: 248px;
+                    --tgp-sidebar-collapsed-w: 76px;
+                }
+
+                .tgp-layout-root {
+                    display: flex;
                     min-height: 100vh;
+                    background-color: var(--tgp-bg);
+                    color: var(--tgp-text-main);
+                }
+
+                /* ===== SIDEBAR SHELL ===== */
+                .tgp-sidebar {
+                    width: var(--tgp-sidebar-w);
+                    height: 100vh;
+                    height: 100dvh;
                     position: fixed;
                     top: 0;
                     left: 0;
-                    z-index: 1040;
-                    transition: transform 0.3s ease-in-out;
+                    z-index: 1045;
+                    background-color: #ffffff;
+                    border-right: 1px solid var(--tgp-border);
+                    display: flex;
+                    flex-direction: column;
+                    transition: width 0.25s cubic-bezier(0.4, 0, 0.2, 1), transform 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+                }
+                .tgp-sidebar.is-collapsed { width: var(--tgp-sidebar-collapsed-w); }
+
+                /* Edge toggle (floating round button) */
+                .tgp-edge-toggle {
+                    position: absolute;
+                    top: 78px;
+                    right: -12px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 50%;
+                    border: 1px solid #dfe5ee;
+                    background: #ffffff;
+                    color: #64748b;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 0.62rem;
+                    padding: 0;
+                    cursor: pointer;
+                    z-index: 5;
+                    box-shadow: 0 2px 8px rgba(16, 24, 40, 0.12);
+                    transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+                }
+                .tgp-edge-toggle:hover {
+                    background: var(--tgp-navy);
+                    color: #ffffff;
+                    border-color: var(--tgp-navy);
+                    transform: scale(1.08);
                 }
 
-                .admin-main-wrapper {
-                    margin-left: 260px;
-                    width: calc(100% - 260px);
-                    transition: all 0.3s ease-in-out;
+                /* ===== BRAND HEADER ===== */
+                .tgp-sidebar-header {
+                    height: 64px;
+                    padding: 0 16px;
+                    border-bottom: 1px solid var(--tgp-border);
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    flex-shrink: 0;
+                }
+                .tgp-sidebar.is-collapsed .tgp-sidebar-header { padding: 0; justify-content: center; }
+
+                .tgp-brand { display: flex; align-items: center; gap: 11px; overflow: hidden; min-width: 0; }
+                .tgp-brand-logo {
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 12px;
+                    background: linear-gradient(135deg, var(--tgp-navy) 0%, #4a64a3 100%);
+                    color: #ffffff;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 1.1rem;
+                    flex-shrink: 0;
+                    overflow: hidden;
+                    box-shadow: 0 4px 12px rgba(52, 73, 126, 0.25);
+                    padding: 4px;
+                }
+                .tgp-brand-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+                .tgp-brand-text { display: flex; flex-direction: column; line-height: 1.15; overflow: hidden; }
+                .tgp-brand-name { font-size: 0.95rem; font-weight: 800; color: var(--tgp-navy); letter-spacing: -0.02em; white-space: nowrap; }
+                .tgp-brand-sub { font-size: 0.66rem; font-weight: 600; color: #94a3b8; letter-spacing: 0.02em; }
+
+                .tgp-mobile-close {
+                    width: 34px; height: 34px; border-radius: 10px; border: 1.5px solid #e5e9f0; background: #fff;
+                    color: var(--tgp-text-main); display: flex; align-items: center; justify-content: center;
                 }
 
-                .mobile-backdrop {
-                    position: fixed;
+                /* ===== NAVIGATION (no scroll on normal screens) ===== */
+                .tgp-sidebar-nav {
+                    flex: 1;
+                    min-height: 0;
+                    overflow-y: auto;
+                    overflow-x: hidden;
+                    padding: 8px 10px;
+                    scrollbar-width: none;
+                }
+                .tgp-sidebar-nav::-webkit-scrollbar { display: none; }
+
+                .tgp-nav-section { margin-bottom: 4px; }
+                .tgp-nav-section-title {
+                    font-size: 0.62rem;
+                    font-weight: 700;
+                    letter-spacing: 0.1em;
+                    color: #a3adbd;
+                    padding: 8px 12px 4px;
+                    text-transform: uppercase;
+                }
+                .tgp-nav-divider { height: 1px; background: var(--tgp-border); margin: 8px 12px; }
+
+                .tgp-nav-link {
+                    display: flex;
+                    align-items: center;
+                    gap: 11px;
+                    height: 40px;
+                    padding: 0 12px;
+                    margin-bottom: 2px;
+                    border-radius: 12px;
+                    text-decoration: none;
+                    font-size: 0.82rem;
+                    font-weight: 600;
+                    color: #52606d;
+                    transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+                    position: relative;
+                }
+                .tgp-sidebar.is-collapsed .tgp-nav-link { justify-content: center; padding: 0; height: 42px; }
+
+                .tgp-nav-icon {
+                    position: relative;
+                    font-size: 1.02rem;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    width: 20px;
+                    color: #7b8794;
+                    transition: color 0.15s ease;
+                    flex-shrink: 0;
+                }
+                .tgp-nav-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+
+                .tgp-nav-link:hover { background-color: var(--tgp-navy-soft); color: var(--tgp-navy); }
+                .tgp-nav-link:hover .tgp-nav-icon { color: var(--tgp-navy); }
+
+                .tgp-nav-link.active {
+                    background: var(--tgp-navy);
+                    color: #ffffff;
+                    box-shadow: 0 6px 14px rgba(52, 73, 126, 0.28);
+                }
+                .tgp-nav-link.active .tgp-nav-icon { color: #ffffff; }
+
+                .tgp-nav-badge {
+                    min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: #d52b1e; color: #fff;
+                    font-size: 0.64rem; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+                }
+                .tgp-nav-pip {
+                    position: absolute; top: -3px; right: -4px; width: 9px; height: 9px; border-radius: 50%;
+                    background: #d52b1e; border: 2px solid #fff;
+                }
+
+                /* ===== SIDEBAR FOOTER ===== */
+                .tgp-sidebar-footer {
+                    padding: 10px;
+                    border-top: 1px solid var(--tgp-border);
+                    flex-shrink: 0;
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                }
+                .tgp-sidebar.is-collapsed .tgp-sidebar-footer { flex-direction: column; padding: 10px 0; }
+
+                .tgp-user-card {
+                    flex: 1;
+                    min-width: 0;
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                    padding: 6px 8px;
+                    border-radius: 12px;
+                    transition: background-color 0.15s ease;
+                }
+                .tgp-sidebar.is-collapsed .tgp-user-card { flex: none; padding: 4px; }
+                .tgp-user-card:hover { background-color: var(--tgp-navy-soft); }
+
+                .tgp-user-avatar {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 50%;
+                    background-color: var(--tgp-navy-soft);
+                    color: var(--tgp-navy);
+                    font-weight: 700;
+                    font-size: 0.78rem;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    position: relative;
+                    flex-shrink: 0;
+                }
+                .tgp-online-indicator {
+                    width: 10px; height: 10px; border-radius: 50%; background-color: #2ca01c; border: 2px solid #ffffff;
+                    position: absolute; bottom: -1px; right: -1px;
+                }
+                .tgp-user-info { overflow: hidden; line-height: 1.2; min-width: 0; }
+                .tgp-user-name { font-size: 0.8rem; font-weight: 700; color: var(--tgp-text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                .tgp-user-role { font-size: 0.68rem; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: capitalize; }
+
+                .tgp-logout-btn {
+                    width: 36px;
+                    height: 36px;
+                    flex-shrink: 0;
+                    border-radius: 11px;
+                    border: 1.5px solid #e5e9f0;
+                    background-color: #ffffff;
+                    color: #d52b1e;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 1rem;
+                    cursor: pointer;
+                    transition: background-color 0.15s ease, border-color 0.15s ease;
+                }
+                .tgp-logout-btn:hover { background-color: #fde8e6; border-color: #f5c2bd; }
+
+                /* ===== MAIN WRAPPER & TOPBAR ===== */
+                .tgp-main-wrapper {
+                    margin-left: var(--tgp-sidebar-w);
+                    width: calc(100% - var(--tgp-sidebar-w));
+                    min-height: 100vh;
+                    display: flex;
+                    flex-direction: column;
+                    transition: margin-left 0.25s cubic-bezier(0.4, 0, 0.2, 1), width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+                }
+                .tgp-main-wrapper.sidebar-collapsed {
+                    margin-left: var(--tgp-sidebar-collapsed-w);
+                    width: calc(100% - var(--tgp-sidebar-collapsed-w));
+                }
+
+                .tgp-topbar {
+                    height: 64px;
+                    padding: 0 24px;
+                    background-color: rgba(255, 255, 255, 0.92);
+                    backdrop-filter: blur(8px);
+                    border-bottom: 1px solid var(--tgp-border);
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 12px;
+                    position: sticky;
                     top: 0;
-                    left: 0;
-                    right: 0;
-                    bottom: 0;
-                    background-color: rgba(0, 0, 0, 0.4);
-                    z-index: 1030;
+                    z-index: 1020;
+                }
+                .tgp-page-title { font-size: 1rem; font-weight: 800; color: var(--tgp-text-main); margin: 0; letter-spacing: -0.01em; text-transform: uppercase; }
+
+                .tgp-hamburger-btn {
+                    width: 38px; height: 38px; border-radius: 12px; border: 1.5px solid #e5e9f0; background-color: #ffffff;
+                    color: var(--tgp-text-main); display: flex; align-items: center; justify-content: center; font-size: 1.35rem; flex-shrink: 0;
                 }
 
-                .dropdown-3d {
-                    animation: fadeIn 0.2s ease-in-out;
+                /* TOPBAR CONTROLS */
+                .tgp-qb-pill {
+                    height: 36px; padding: 0 14px; border-radius: 999px; font-size: 0.76rem; font-weight: 600;
+                    display: flex; align-items: center; gap: 7px; border: 1px solid transparent; transition: all 0.18s ease; cursor: pointer;
+                }
+                .tgp-qb-pill.connected { background-color: #e8f6e6; color: #15803d; border-color: #cfeccb; }
+                .tgp-qb-pill.connected:hover { background-color: #dcf0d9; }
+                .tgp-qb-pill.disconnected { background-color: #fde8e6; color: #b91c1c; border-color: #f5c2bd; }
+                .tgp-status-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+
+                .tgp-icon-btn {
+                    width: 38px; height: 38px; border-radius: 12px; border: 1.5px solid #e5e9f0; background-color: #ffffff; color: #52606d;
+                    display: flex; align-items: center; justify-content: center; font-size: 1.05rem; position: relative; cursor: pointer;
+                    transition: all 0.15s ease;
+                }
+                .tgp-icon-btn:hover { background-color: var(--tgp-navy-soft); color: var(--tgp-navy); }
+                .tgp-badge {
+                    position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+                    color: #ffffff; font-size: 0.62rem; font-weight: 700; display: flex; align-items: center; justify-content: center;
+                    border: 2px solid #ffffff;
                 }
 
-                @keyframes fadeIn {
-                    from { opacity: 0; transform: translateY(-8px); }
-                    to { opacity: 1; transform: translateY(0); }
+                .tgp-dropdown {
+                    position: absolute; right: 0; top: calc(100% + 10px); background-color: #ffffff; border: 1px solid var(--tgp-border);
+                    border-radius: 16px; padding: 14px; box-shadow: 0 14px 34px rgba(16, 24, 40, 0.16); z-index: 1100;
+                    animation: tgpDropFade 0.15s ease-out;
+                }
+                .tgp-dropdown-icon-box { width: 36px; height: 36px; border-radius: 12px; display: flex; align-items: center; justify-content: center; }
+                .tgp-notif-item:hover { background-color: #f6f8fb !important; }
+                @keyframes tgpDropFade { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+
+                .tgp-content-body { padding: 20px 24px; flex: 1; min-width: 0; }
+
+                .tgp-mobile-backdrop {
+                    position: fixed; inset: 0; background-color: rgba(15, 23, 42, 0.45); backdrop-filter: blur(2px);
+                    z-index: 1040; animation: tgpBackdropFade 0.2s ease;
+                }
+                @keyframes tgpBackdropFade { from { opacity: 0; } to { opacity: 1; } }
+
+                /* Chhoti height: section titles chhupa do taaki scroll na aaye */
+                @media (min-width: 992px) and (max-height: 760px) {
+                    .tgp-nav-section-title { display: none; }
+                    .tgp-nav-section { padding-top: 4px; margin-bottom: 0; border-top: 1px solid var(--tgp-border); }
+                    .tgp-nav-section:first-child { border-top: 0; padding-top: 0; }
+                    .tgp-nav-link { height: 38px; }
                 }
 
-                @media (max-width: 767.98px) {
-                    .admin-sidebar {
+                /* ===== RESPONSIVE ===== */
+                @media (max-width: 991.98px) {
+                    .tgp-sidebar {
+                        width: 270px !important;
                         transform: translateX(-100%);
+                        box-shadow: none;
                     }
+                    .tgp-sidebar.mobile-open { transform: translateX(0); box-shadow: 8px 0 30px rgba(15, 23, 42, 0.18); }
+                    /* mobile par collapsed styling na lage */
+                    .tgp-sidebar.is-collapsed .tgp-sidebar-header { padding: 0 16px; justify-content: space-between; }
+                    .tgp-sidebar.is-collapsed .tgp-nav-link { justify-content: flex-start; padding: 0 12px; height: 40px; }
+                    .tgp-sidebar.is-collapsed .tgp-sidebar-footer { flex-direction: row; padding: 10px; }
+                    .tgp-sidebar.is-collapsed .tgp-user-card { flex: 1; padding: 6px 8px; }
 
-                    .admin-sidebar.mobile-open {
-                        transform: translateX(0);
-                    }
+                    .tgp-main-wrapper,
+                    .tgp-main-wrapper.sidebar-collapsed { margin-left: 0; width: 100%; }
+                    .tgp-topbar { padding: 0 16px; height: 62px; }
+                    .tgp-content-body { padding: 16px; }
+                }
 
-                    .admin-main-wrapper {
-                        margin-left: 0;
-                        width: 100%;
-                    }
-
-                    .topbar-dropdown {
-                        position: fixed !important;
-                        top: 60px !important;
-                        left: 10px !important;
-                        right: 10px !important;
-                        width: auto !important;
-                        max-width: 100% !important;
+                @media (max-width: 575.98px) {
+                    .tgp-page-title { font-size: 0.95rem; }
+                    .tgp-topbar-dropdown {
+                        position: fixed !important; top: 66px !important; left: 12px !important; right: 12px !important;
+                        width: auto !important; max-width: none !important;
                     }
                 }
             `}</style>

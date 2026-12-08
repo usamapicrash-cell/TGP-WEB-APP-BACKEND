@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import * as fabric from 'fabric';
 import api from '../../../../api/axios';
 import { toast } from 'react-hot-toast';
+import { TabStyles, SectionCard, NAVY } from '../../../../components/TabKit';
 
 const DrawingTab = ({ orderId, onUpdate }) => {
     const containerRef = useRef(null);
@@ -23,13 +24,13 @@ const DrawingTab = ({ orderId, onUpdate }) => {
     const isPerformingAction = useRef(false);
 
     const tools = [
-        { id: 'Select', label: 'Select (V)', icon: 'bi-cursor-fill' },
-        { id: 'Pen', label: 'Draw (P)', icon: 'bi-pencil-fill' },
-        { id: 'Rectangle', label: 'Box (R)', icon: 'bi-square' },
-        { id: 'Circle', label: 'Circle (C)', icon: 'bi-circle' },
-        { id: 'Line', label: 'Line (L)', icon: 'bi-dash-lg' },
-        { id: 'Text', label: 'Text (T)', icon: 'bi-fonts' },
-        { id: 'Erase', label: 'Erase (E)', icon: 'bi-eraser-fill' },
+        { id: 'Select', label: 'Select (V)', short: 'Select', icon: 'bi-cursor-fill' },
+        { id: 'Pen', label: 'Draw (P)', short: 'Draw', icon: 'bi-pencil-fill' },
+        { id: 'Rectangle', label: 'Box (R)', short: 'Box', icon: 'bi-square' },
+        { id: 'Circle', label: 'Circle (C)', short: 'Circle', icon: 'bi-circle' },
+        { id: 'Line', label: 'Line (L)', short: 'Line', icon: 'bi-dash-lg' },
+        { id: 'Text', label: 'Text (T)', short: 'Text', icon: 'bi-fonts' },
+        { id: 'Erase', label: 'Erase (E)', short: 'Erase', icon: 'bi-eraser-fill' },
     ];
 
     const colors = ['#212529', '#0d6efd', '#198754', '#dc3545', '#ffc107', '#ffffff'];
@@ -46,7 +47,7 @@ const DrawingTab = ({ orderId, onUpdate }) => {
         if (!canvas) return;
 
         const currentState = JSON.stringify(canvas.toJSON());
-        
+
         // Prevent duplicate consecutive states
         const history = undoStackRef.current;
         if (history.length > 0 && history[history.length - 1] === currentState) {
@@ -111,6 +112,7 @@ const DrawingTab = ({ orderId, onUpdate }) => {
             canvas.dispose();
             fabricCanvasRef.current = null;
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [canvasMounted, saveState]);
 
     // Undo Execution
@@ -122,7 +124,7 @@ const DrawingTab = ({ orderId, onUpdate }) => {
         }
 
         isPerformingAction.current = true;
-        
+
         // Pop current state and push to redo stack
         const currentState = undoStackRef.current.pop();
         redoStackRef.current.push(currentState);
@@ -298,6 +300,7 @@ const DrawingTab = ({ orderId, onUpdate }) => {
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [handleUndo, handleRedo, handleDeleteSelected]);
 
     const handleColorChange = (color) => {
@@ -408,127 +411,140 @@ const DrawingTab = ({ orderId, onUpdate }) => {
     };
 
     return (
-        <div className="card border-0 shadow-sm p-3 p-sm-4 mb-4">
-            {/* Header */}
-            <div className="mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
-                <div>
-                    <h6 className="fw-bold mb-1 fs-6">Drawing & Markup Workbench</h6>
-                    <p className="text-muted small mb-0">Draw, measure, annotate blueprints or photos, and attach to work records.</p>
-                </div>
-                <div>
-                    <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" style={{ display: 'none' }} />
-                    <button className="btn btn-sm btn-outline-primary fw-bold d-flex align-items-center gap-1 shadow-sm" onClick={() => fileInputRef.current?.click()}>
-                        <i className="bi bi-file-earmark-image"></i> Upload Background Image
-                    </button>
-                </div>
-            </div>
+        <div className="animate__animated animate__fadeIn">
+            <TabStyles />
+            <style>{`
+                .dw-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px; background: #f8fafc; border: 1px solid #eef1f5; border-radius: 14px; }
+                .dw-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+                .dw-tool {
+                    height: 34px; padding: 0 11px; border: 0; border-radius: 10px; background: transparent; color: #64748b;
+                    display: inline-flex; align-items: center; gap: 6px; font-size: .78rem; font-weight: 600; cursor: pointer; transition: all .15s ease;
+                }
+                .dw-tool:hover { background: #eaeef5; color: #1e293b; }
+                .dw-tool.active { background: ${NAVY}; color: #fff; box-shadow: 0 3px 8px rgba(43,58,103,.3); }
+                .dw-sep { width: 1px; align-self: stretch; background: #e3e8f0; margin: 4px 6px; }
+                .dw-sub { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; padding: 10px 14px; border: 1px solid #eef1f5; border-radius: 14px; margin-top: 10px; }
+                .dw-label { font-size: .66rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #8793a6; }
+                .dw-swatch { width: 24px; height: 24px; border-radius: 50%; border: 1px solid #d5dce8; cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+                .dw-swatch:hover { transform: scale(1.1); }
+                .dw-swatch.active { box-shadow: 0 0 0 2px #fff, 0 0 0 4px ${NAVY}; }
+                .dw-canvas {
+                    position: relative; width: 100%; height: 52vh; margin-top: 12px; overflow: hidden; border: 1px solid #e3e8f0; border-radius: 14px;
+                    background-color: #fff; background-image: radial-gradient(#e7ebf2 1px, transparent 1px); background-size: 18px 18px;
+                }
+                .dw-save-row { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+                .dw-save-row .tk-btn { flex: 1 1 220px; height: 46px; font-size: .88rem; }
+                .dw-backdrop { position: fixed; inset: 0; z-index: 1050; background: rgba(15,23,42,.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
+                .dw-modal { width: 100%; max-width: 340px; background: #fff; border-radius: 18px; padding: 24px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+                .dw-modal-icon { width: 54px; height: 54px; border-radius: 50%; background: #fff3d6; color: #b7791f; display: inline-flex; align-items: center; justify-content: center; font-size: 1.5rem; margin-bottom: 10px; }
+                @media (max-width: 767.98px) { .dw-tool .dw-tool-text { display: none; } .dw-tool { padding: 0 10px; } }
+            `}</style>
 
-            {/* Toolbar & Actions */}
-            <div className="d-flex align-items-center justify-content-between mb-2 bg-white p-2 rounded-3 shadow-sm border overflow-auto gap-2">
-                {/* Drawing tools */}
-                <div className="d-flex gap-1 flex-wrap">
-                    {tools.map((tool) => (
-                        <button
-                            key={tool.id}
-                            className={`btn btn-sm d-flex align-items-center gap-1 fw-bold ${activeTool === tool.id ? 'btn-primary' : 'btn-light text-muted border-0'}`}
-                            onClick={() => handleToolSelect(tool.id)}
-                        >
-                            <i className={`bi ${tool.icon}`}></i>
-                            <span>{tool.label}</span>
+            <SectionCard
+                icon="bi-vector-pen"
+                title="Drawing & Markup Workbench"
+                subtitle="Draw, measure and annotate blueprints or photos, then attach them to the work records."
+                action={
+                    <>
+                        <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" style={{ display: 'none' }} />
+                        <button type="button" className="tk-btn tk-btn-outline" onClick={() => fileInputRef.current?.click()}>
+                            <i className="bi bi-file-earmark-image"></i> Upload Background Image
                         </button>
-                    ))}
-                </div>
-
-                {/* History & Clear controls */}
-                <div className="border-start ps-2 d-flex gap-1 align-items-center">
-                    <button className="btn btn-sm btn-light border text-secondary" title="Undo (Ctrl+Z)" onClick={handleUndo}>
-                        <i className="bi bi-arrow-counterclockwise me-1"></i> Undo
-                    </button>
-                    <button className="btn btn-sm btn-light border text-secondary" title="Redo (Ctrl+Y)" onClick={handleRedo}>
-                        <i className="bi bi-arrow-clockwise me-1"></i> Redo
-                    </button>
-                    <button className="btn btn-sm btn-outline-danger" title="Delete Selected (Delete/Backspace)" onClick={handleDeleteSelected}>
-                        <i className="bi bi-trash"></i>
-                    </button>
-                    <button className="btn btn-sm btn-danger fw-bold" title="Clear Canvas" onClick={() => setShowClearModal(true)}>
-                        Clear All
-                    </button>
-                </div>
-            </div>
-
-            {/* Color & Stroke Bar */}
-            <div className="d-flex justify-content-between align-items-center mb-3 px-3 bg-light p-2 rounded-3 border flex-wrap gap-2">
-                <div className="d-flex align-items-center gap-2">
-                    <span className="text-muted small fw-bold">COLOR:</span>
-                    <div className="d-flex gap-2">
-                        {colors.map((c) => (
-                            <div
-                                key={c}
-                                onClick={() => handleColorChange(c)}
-                                style={{
-                                    width: '24px',
-                                    height: '24px',
-                                    backgroundColor: c,
-                                    borderRadius: '50%',
-                                    border: activeColor === c ? '2px solid #0d6efd' : '1px solid #ccc',
-                                    transform: activeColor === c ? 'scale(1.15)' : 'none',
-                                    transition: 'all 0.15s ease-in-out',
-                                    cursor: 'pointer',
-                                }}
-                            />
+                    </>
+                }
+            >
+                {/* Toolbar */}
+                <div className="dw-toolbar">
+                    <div className="dw-group">
+                        {tools.map((tool) => (
+                            <button
+                                key={tool.id}
+                                type="button"
+                                title={tool.label}
+                                className={`dw-tool ${activeTool === tool.id ? 'active' : ''}`}
+                                onClick={() => handleToolSelect(tool.id)}
+                            >
+                                <i className={`bi ${tool.icon}`}></i>
+                                <span className="dw-tool-text">{tool.short}</span>
+                            </button>
                         ))}
+                    </div>
+
+                    <div className="dw-group">
+                        <button type="button" className="tk-icon-btn" title="Undo (Ctrl+Z)" onClick={handleUndo}>
+                            <i className="bi bi-arrow-counterclockwise"></i>
+                        </button>
+                        <button type="button" className="tk-icon-btn" title="Redo (Ctrl+Y)" onClick={handleRedo}>
+                            <i className="bi bi-arrow-clockwise"></i>
+                        </button>
+                        <span className="dw-sep" />
+                        <button type="button" className="tk-icon-btn danger" title="Delete Selected (Delete/Backspace)" onClick={handleDeleteSelected}>
+                            <i className="bi bi-trash"></i>
+                        </button>
+                        <button type="button" className="tk-btn tk-btn-outline tk-btn-sm" title="Clear Canvas" onClick={() => setShowClearModal(true)} style={{ color: '#d52b1e' }}>
+                            Clear All
+                        </button>
                     </div>
                 </div>
 
-                <div className="d-flex align-items-center gap-2">
-                    <span className="text-muted small fw-bold">STROKE ({strokeWidth}px):</span>
-                    <input
-                        type="range"
-                        className="form-range"
-                        min="1"
-                        max="15"
-                        value={strokeWidth}
-                        onChange={(e) => setStrokeWidth(parseInt(e.target.value))}
-                        style={{ width: '120px' }}
-                    />
+                {/* Color & Stroke */}
+                <div className="dw-sub">
+                    <div className="d-flex align-items-center gap-3">
+                        <span className="dw-label">Color</span>
+                        <div className="d-flex gap-2">
+                            {colors.map((c) => (
+                                <div
+                                    key={c}
+                                    className={`dw-swatch ${activeColor === c ? 'active' : ''}`}
+                                    style={{ backgroundColor: c }}
+                                    onClick={() => handleColorChange(c)}
+                                />
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="d-flex align-items-center gap-3">
+                        <span className="dw-label">Stroke · {strokeWidth}px</span>
+                        <input
+                            type="range"
+                            className="form-range"
+                            min="1"
+                            max="15"
+                            value={strokeWidth}
+                            onChange={(e) => setStrokeWidth(parseInt(e.target.value))}
+                            style={{ width: '140px' }}
+                        />
+                    </div>
                 </div>
-            </div>
 
-            {/* Canvas */}
-            <div ref={containerRef} className="bg-white rounded-4 border mb-4 shadow-sm overflow-hidden" style={{ width: '100%', height: '52vh', position: 'relative' }}>
-                <canvas ref={setCanvasRef} />
-            </div>
+                {/* Canvas */}
+                <div ref={containerRef} className="dw-canvas">
+                    <canvas ref={setCanvasRef} />
+                </div>
 
-            {/* Save Options */}
-            <div className="d-flex flex-column flex-sm-row gap-2">
-                <button onClick={() => handleSaveSketch('before')} disabled={!orderId || saving} className="btn flex-fill py-3 fw-bold text-white shadow border-0" style={{ backgroundColor: '#2b3b6c', borderRadius: '12px' }}>
-                    {saving ? <span className="spinner-border spinner-border-sm me-2"></span> : <i className="bi bi-cloud-arrow-up-fill me-2"></i>}
-                    Save to Before Work
-                </button>
-                <button onClick={() => handleSaveSketch('during')} disabled={!orderId || saving} className="btn flex-fill py-3 fw-bold text-white shadow border-0" style={{ backgroundColor: '#0d6efd', borderRadius: '12px' }}>
-                    {saving ? <span className="spinner-border spinner-border-sm me-2"></span> : <i className="bi bi-cloud-arrow-up-fill me-2"></i>}
-                    Save to During Work
-                </button>
-            </div>
+                {/* Save */}
+                <div className="dw-save-row">
+                    <button type="button" onClick={() => handleSaveSketch('before')} disabled={!orderId || saving} className="tk-btn tk-btn-primary">
+                        {saving ? <span className="spinner-border spinner-border-sm"></span> : <i className="bi bi-cloud-arrow-up-fill"></i>}
+                        Save to Before Work
+                    </button>
+                    <button type="button" onClick={() => handleSaveSketch('during')} disabled={!orderId || saving} className="tk-btn tk-btn-outline">
+                        {saving ? <span className="spinner-border spinner-border-sm"></span> : <i className="bi bi-cloud-arrow-up-fill"></i>}
+                        Save to During Work
+                    </button>
+                </div>
+            </SectionCard>
 
-            {/* Clear Modal Confirmation */}
+            {/* Clear confirmation */}
             {showClearModal && (
-                <div className="modal d-block tab-index-1 bg-dark bg-opacity-50" style={{ zIndex: 1050 }}>
-                    <div className="modal-dialog modal-dialog-centered modal-sm">
-                        <div className="modal-content border-0 shadow">
-                            <div className="modal-body text-center p-4">
-                                <i className="bi bi-exclamation-triangle text-warning display-4 mb-2"></i>
-                                <h6 className="fw-bold mb-2">Clear Canvas?</h6>
-                                <p className="text-muted small mb-3">Are you sure you want to erase everything? This action will reset history.</p>
-                                <div className="d-flex gap-2 justify-content-center">
-                                    <button className="btn btn-sm btn-light px-3" onClick={() => setShowClearModal(false)}>
-                                        Cancel
-                                    </button>
-                                    <button className="btn btn-sm btn-danger px-3" onClick={confirmClearCanvas}>
-                                        Clear All
-                                    </button>
-                                </div>
-                            </div>
+                <div className="dw-backdrop" onClick={() => setShowClearModal(false)}>
+                    <div className="dw-modal" onClick={(e) => e.stopPropagation()}>
+                        <div className="dw-modal-icon"><i className="bi bi-exclamation-triangle"></i></div>
+                        <h6 className="fw-bold mb-2">Clear Canvas?</h6>
+                        <p className="text-muted small mb-4">Are you sure you want to erase everything? This action will reset history.</p>
+                        <div className="d-flex gap-2 justify-content-center">
+                            <button type="button" className="tk-btn tk-btn-outline" onClick={() => setShowClearModal(false)}>Cancel</button>
+                            <button type="button" className="tk-btn tk-btn-danger" onClick={confirmClearCanvas}>Clear All</button>
                         </div>
                     </div>
                 </div>

@@ -1,21 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import api from '../../../../api/axios';
 import CreatePOModal from '../../modal/CreatePOModal';
 import POPreviewModal from '../../modal/POPreviewModal';
 import SupplierEmailModal from '../../modal/SupplierEmailModal';
 import { toast } from 'react-hot-toast';
 import Swal from 'sweetalert2';
+import { TabStyles, SectionCard, StatCard, Pill, EmptyState } from '../../../../components/TabKit';
+
+const money = (n) => `$${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const POTab = ({ lead, leadId }) => {
     const [showEmailModal, setShowEmailModal] = useState(false);
-    const [suppliers, setSuppliers] = useState([]);
+    const [suppliers, setSuppliers] = useState([]); // eslint-disable-line no-unused-vars
     const [showModal, setShowModal] = useState(false);
     const [showPreviewModal, setShowPreviewModal] = useState(false);
     const [selectedPO, setSelectedPO] = useState(null);
     const [purchaseOrders, setPurchaseOrders] = useState([]);
     const [loading, setLoading] = useState(true);
     const [editingPO, setEditingPO] = useState(null);
-    const [updatingStatus, setUpdatingStatus] = useState(null);
+    const [updatingStatus, setUpdatingStatus] = useState(null); // eslint-disable-line no-unused-vars
 
     const fetchPOs = async () => {
         try {
@@ -31,23 +34,27 @@ const POTab = ({ lead, leadId }) => {
 
     useEffect(() => {
         if (leadId) fetchPOs();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [leadId]);
+
+    const totals = useMemo(() => {
+        const cost = purchaseOrders.reduce((a, po) => a + parseFloat(po.total || 0), 0);
+        const paid = purchaseOrders.reduce((a, po) => a + parseFloat(po.paid_amount || 0), 0);
+        return { count: purchaseOrders.length, cost, paid, due: Math.max(0, cost - paid) };
+    }, [purchaseOrders]);
 
     const handlePreview = (po) => {
         setSelectedPO(po);
         setShowPreviewModal(true);
     };
 
-    const getStatusColor = (status) => {
-        const map = {
-            draft: 'bg-secondary',
-            pending: 'bg-warning text-dark',
-            approved: 'bg-success',
-            delivered: 'bg-primary',
-            cancelled: 'bg-danger'
-        };
-        return map[status] || 'bg-light text-dark';
-    };
+    const statusTone = (status) => ({
+        draft: 'neutral',
+        pending: 'warning',
+        approved: 'success',
+        delivered: 'info',
+        cancelled: 'danger'
+    }[status] || 'neutral');
 
     const handleEdit = (po) => {
         setEditingPO(po);
@@ -88,23 +95,23 @@ const POTab = ({ lead, leadId }) => {
                 const confirmBtn = Swal.getConfirmButton();
                 confirmBtn.style.backgroundColor = '#2b3a67';
                 confirmBtn.style.borderRadius = '8px';
-                
+
                 const cancelBtn = Swal.getCancelButton();
                 cancelBtn.style.borderRadius = '8px';
             },
-            buttonsStyling: false, 
+            buttonsStyling: false,
         });
 
         if (newStatus && newStatus !== po.status) {
             try {
-                const response = await api.patch(`/purchase-orders/${po.id}/status`, { 
-                    status: newStatus 
+                const response = await api.patch(`/purchase-orders/${po.id}/status`, {
+                    status: newStatus
                 });
 
-                setPurchaseOrders(prev => 
+                setPurchaseOrders(prev =>
                     prev.map(item => item.id === po.id ? { ...item, status: response.data.status } : item)
                 );
-                
+
                 toast.success(`PO status updated to ${newStatus}`);
             } catch (error) {
                 console.error(error);
@@ -149,7 +156,7 @@ const POTab = ({ lead, leadId }) => {
                 <div class="text-start px-1 px-sm-3">
                     <label class="small fw-bold text-muted mb-1">REMAINING BALANCE: $${remainingBalance.toLocaleString()}</label>
                     <input id="swal-amount" type="number" class="form-control mb-3 shadow-none" placeholder="Enter amount" value="${remainingBalance}">
-                    
+
                     <label class="small fw-bold text-muted mb-1">PAYMENT METHOD</label>
                     <select id="swal-method" class="form-select shadow-none">
                         <option value="Cash">Cash</option>
@@ -196,12 +203,12 @@ const POTab = ({ lead, leadId }) => {
             try {
                 setLoading(true);
                 const response = await api.post(`/purchase-orders/${po.id}/payment`, formValues);
-                
-                setPurchaseOrders(prev => prev.map(item => 
-                    item.id === po.id ? { 
-                        ...item, 
-                        paid_amount: response.data.paid_amount, 
-                        payment_status: response.data.payment_status 
+
+                setPurchaseOrders(prev => prev.map(item =>
+                    item.id === po.id ? {
+                        ...item,
+                        paid_amount: response.data.paid_amount,
+                        payment_status: response.data.payment_status
                     } : item
                 ));
 
@@ -215,79 +222,72 @@ const POTab = ({ lead, leadId }) => {
         }
     };
 
-    // --- TABLE SKELETON COMPONENT ---
-    const TableSkeleton = () => {
-        return (
-            <>
-                {[...Array(5)].map((_, i) => (
-                    <tr key={i} className="skeleton-row">
-                        <td className="ps-3 ps-sm-4">
-                            <div className="skeleton-box" style={{ width: '80px', height: '18px', borderRadius: '4px' }}></div>
-                        </td>
-                        <td>
-                            <div className="skeleton-box mb-1" style={{ width: '120px', height: '16px' }}></div>
-                        </td>
-                        <td><div className="skeleton-box" style={{ width: '70px', height: '18px' }}></div></td>
-                        <td>
-                            <div className="skeleton-box mb-1" style={{ width: '60px', height: '14px' }}></div>
-                        </td>
-                        <td><div className="skeleton-box" style={{ width: '80px', height: '22px', borderRadius: '12px' }}></div></td>
-                        <td><div className="skeleton-box" style={{ width: '80px', height: '18px' }}></div></td>
-                        <td className="text-center">
-                            <div className="d-flex justify-content-center">
-                                <div className="skeleton-box" style={{ width: '24px', height: '24px', borderRadius: '50%' }}></div>
-                            </div>
-                        </td>
-                    </tr>
-                ))}
-            </>
-        );
-    };
+    // --- TABLE SKELETON ---
+    const TableSkeleton = () => (
+        <>
+            {[...Array(4)].map((_, i) => (
+                <tr key={i}>
+                    <td><div className="tk-skel" style={{ width: '80px', height: '16px' }}></div></td>
+                    <td><div className="tk-skel mb-1" style={{ width: '120px', height: '14px' }}></div><div className="tk-skel" style={{ width: '50px', height: '10px' }}></div></td>
+                    <td><div className="tk-skel" style={{ width: '70px', height: '16px' }}></div></td>
+                    <td><div className="tk-skel" style={{ width: '70px', height: '16px' }}></div></td>
+                    <td><div className="tk-skel" style={{ width: '70px', height: '20px', borderRadius: '12px' }}></div></td>
+                    <td><div className="tk-skel" style={{ width: '80px', height: '14px' }}></div></td>
+                    <td className="text-end"><div className="tk-skel ms-auto" style={{ width: '28px', height: '28px', borderRadius: '8px' }}></div></td>
+                </tr>
+            ))}
+        </>
+    );
 
     return (
-        <div className="animate__animated animate__fadeIn px-1 px-sm-0">
-            {/* Header Section */}
-            <div className="d-flex flex-column flex-sm-row justify-content-between align-items-stretch align-items-sm-center gap-3 mb-3">
-                <div>
-                    <h6 className="fw-bold mb-1">Purchase Orders</h6>
-                    <p className="text-muted small mb-0">Manage supplier procurement and costs</p>
+        <div className="d-flex flex-column gap-3 animate__animated animate__fadeIn">
+            <TabStyles />
+            <style>{`
+                .po-wrap { overflow: visible; }
+                @media (max-width: 991.98px) { .po-wrap { overflow-x: auto; } }
+                .po-menu .dropdown-item { font-size: .85rem; padding: 9px 14px; display: flex; align-items: center; gap: 10px; }
+            `}</style>
+
+            {/* Summary */}
+            <div className="row g-3">
+                <div className="col-12 col-sm-4">
+                    <StatCard label="Total PO Cost" value={money(totals.cost)} icon="bi-receipt" tone="primary" footer={`${totals.count} purchase ${totals.count === 1 ? 'order' : 'orders'}`} />
                 </div>
-                
-                {/* Buttons Container: Mobile par full width, SM/Desktop par right aligned (ms-auto) */}
-                <div className="d-flex w-100 w-sm-auto justify-content-end align-items-center gap-2 ms-auto">
-                    <button 
-                        onClick={() => setShowEmailModal(true)} 
-                        className="btn btn-outline-primary flex-grow-1 flex-sm-grow-0 d-flex align-items-center justify-content-center gap-2 px-3 py-2 fw-semibold" 
-                        style={{ borderRadius: '6px', fontSize: '0.85rem' }}
-                    >
-                        <i className="bi bi-envelope"></i>
-                        <span>Get Pricing</span>
-                    </button>
-                    
-                    <button 
-                        onClick={() => setShowModal(true)} 
-                        className="btn btn-primary flex-grow-1 flex-sm-grow-0 d-flex align-items-center justify-content-center gap-2 px-3 py-2 fw-semibold" 
-                        style={{ backgroundColor: '#2b3a67', borderColor: '#2b3a67', borderRadius: '6px', fontSize: '0.85rem' }}
-                    >
-                        <i className="bi bi-plus-lg"></i>
-                        <span>Create PO</span>
-                    </button>
+                <div className="col-12 col-sm-4">
+                    <StatCard label="Paid to Suppliers" value={money(totals.paid)} icon="bi-cash-stack" tone="success" progress={totals.cost > 0 ? (totals.paid / totals.cost) * 100 : 0} />
+                </div>
+                <div className="col-12 col-sm-4">
+                    <StatCard label="Outstanding" value={money(totals.due)} icon="bi-clock-history" tone="danger" footer="Left to pay on all POs" />
                 </div>
             </div>
 
-            {/* Table Container */}
-            <div className="card border-0 shadow-sm mb-4" style={{ borderRadius: '15px' }}>
-                <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0 text-nowrap">
-                        <thead className="bg-light border-bottom">
+            <SectionCard
+                icon="bi-cart3"
+                title="Purchase Orders"
+                subtitle="Manage supplier procurement and costs"
+                flush
+                action={
+                    <>
+                        <button type="button" onClick={() => setShowEmailModal(true)} className="tk-btn tk-btn-outline">
+                            <i className="bi bi-envelope"></i> Get Pricing
+                        </button>
+                        <button type="button" onClick={() => setShowModal(true)} className="tk-btn tk-btn-primary">
+                            <i className="bi bi-plus-lg"></i> Create PO
+                        </button>
+                    </>
+                }
+            >
+                <div className="po-wrap">
+                    <table className="tk-table">
+                        <thead>
                             <tr>
-                                <th className="ps-3 ps-sm-4 border-0 text-muted small fw-semibold bg-transparent">PO #</th>
-                                <th className="border-0 text-muted small fw-semibold bg-transparent">Supplier</th>
-                                <th className="border-0 text-muted small fw-semibold bg-transparent">Cost</th>
-                                <th className="border-0 text-muted small fw-semibold bg-transparent">Payment Status</th>
-                                <th className="border-0 text-muted small fw-semibold bg-transparent">Status</th>
-                                <th className="border-0 text-muted small fw-semibold bg-transparent">Date</th>
-                                <th className="border-0 text-muted small fw-semibold text-center bg-transparent pe-3 pe-sm-4">Actions</th>
+                                <th>PO #</th>
+                                <th>Supplier</th>
+                                <th>Cost</th>
+                                <th>Payment</th>
+                                <th>Status</th>
+                                <th>Date</th>
+                                <th className="text-end">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -295,71 +295,39 @@ const POTab = ({ lead, leadId }) => {
                                 <TableSkeleton />
                             ) : purchaseOrders.length === 0 ? (
                                 <tr>
-                                    <td colSpan="7" className="text-center py-4 py-sm-5 text-muted small">
-                                        <i className="bi bi-file-earmark-x text-muted opacity-25 d-block mb-2" style={{ fontSize: '2rem' }}></i>
-                                        No purchase orders found for this lead.
+                                    <td colSpan="7" style={{ padding: 0 }}>
+                                        <EmptyState icon="bi-file-earmark-x" title="No purchase orders yet" text="Create a PO to order materials from a supplier for this lead." />
                                     </td>
                                 </tr>
                             ) : purchaseOrders.map((po) => (
-                                <tr key={po.id} className="border-top">
-                                    <td className="ps-3 ps-sm-4 fw-bold text-primary">{po.po_number}</td>
+                                <tr key={po.id}>
+                                    <td className="fw-bold" style={{ color: '#2b3a67' }}>{po.po_number}</td>
                                     <td>
-                                        <div className="fw-bold text-dark small">{po.supplier?.name}</div>
-                                        <div className="text-muted" style={{ fontSize: '0.7rem' }}>{po.items_count || po.items?.length || 0} items</div>
+                                        <div className="fw-semibold text-dark">{po.supplier?.name}</div>
+                                        <div className="text-muted" style={{ fontSize: '.72rem' }}>{po.items_count || po.items?.length || 0} items</div>
                                     </td>
-                                    <td className="fw-bold text-dark">${parseFloat(po.total).toLocaleString()}</td>
+                                    <td className="fw-bold text-dark">{money(po.total)}</td>
                                     <td>
-                                        <span className={`small fw-bold ${po.payment_status === 'paid' ? 'text-success' : 'text-warning'}`}>
-                                            {po.payment_status?.toUpperCase()}
-                                        </span>
-                                        <div className="text-muted" style={{ fontSize: '0.7rem' }}>${po.paid_amount || 0} paid</div>
+                                        <Pill tone={po.payment_status === 'paid' ? 'success' : 'warning'}>{po.payment_status || 'unpaid'}</Pill>
+                                        <div className="text-muted mt-1" style={{ fontSize: '.72rem' }}>{money(po.paid_amount)} paid</div>
                                     </td>
-                                    <td>
-                                        <span className={`badge ${getStatusColor(po.status)} border-0 fw-bold text-uppercase`} style={{ fontSize: '0.6rem', padding: '0.5em 0.8em' }}>
-                                            {po.status}
-                                        </span>
-                                    </td>
-                                    <td className="text-muted small">
-                                        <i className="bi bi-calendar me-1"></i>
+                                    <td><Pill tone={statusTone(po.status)}>{po.status}</Pill></td>
+                                    <td className="text-muted" style={{ fontSize: '.8rem', whiteSpace: 'nowrap' }}>
+                                        <i className="bi bi-calendar3 me-1"></i>
                                         {new Date(po.created_at).toLocaleDateString()}
                                     </td>
-                                    <td className="text-center pe-3 pe-sm-4">
+                                    <td className="text-end">
                                         <div className="dropdown">
-                                            <button 
-                                                className="btn btn-link btn-sm text-muted shadow-none p-1" 
-                                                type="button" 
-                                                data-bs-toggle="dropdown" 
-                                                aria-expanded="false"
-                                            >
-                                                <i className="bi bi-three-dots-vertical fs-5"></i>
+                                            <button className="tk-icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                                <i className="bi bi-three-dots-vertical"></i>
                                             </button>
-                                            <ul className="dropdown-menu dropdown-menu-end shadow border-0" style={{ borderRadius: '10px', fontSize: '14px' }}>
-                                                <li>
-                                                    <button className="dropdown-item py-2" onClick={() => handlePreview(po)}>
-                                                        <i className="bi bi-eye me-2 text-muted"></i> View Details
-                                                    </button>
-                                                </li>
-                                                <li>
-                                                    <button className="dropdown-item py-2" onClick={() => handleEdit(po)}>
-                                                        <i className="bi bi-pencil-square me-2 text-primary"></i> Edit PO
-                                                    </button>
-                                                </li>
-                                                <li>
-                                                    <button className="dropdown-item py-2" onClick={() => handleStatusUpdate(po)}>
-                                                        <i className="bi bi-arrow-repeat me-2 text-warning"></i> Change Status
-                                                    </button>
-                                                </li>
-                                                <li>
-                                                    <button className="dropdown-item py-2" onClick={() => handleAddPayment(po)}>
-                                                        <i className="bi bi-cash-stack me-2 text-success"></i> Add Payment
-                                                    </button>
-                                                </li>
+                                            <ul className="dropdown-menu dropdown-menu-end shadow border-0 po-menu" style={{ borderRadius: '12px' }}>
+                                                <li><button className="dropdown-item" onClick={() => handlePreview(po)}><i className="bi bi-eye text-muted"></i> View Details</button></li>
+                                                <li><button className="dropdown-item" onClick={() => handleEdit(po)}><i className="bi bi-pencil-square text-primary"></i> Edit PO</button></li>
+                                                <li><button className="dropdown-item" onClick={() => handleStatusUpdate(po)}><i className="bi bi-arrow-repeat text-warning"></i> Change Status</button></li>
+                                                <li><button className="dropdown-item" onClick={() => handleAddPayment(po)}><i className="bi bi-cash-stack text-success"></i> Add Payment</button></li>
                                                 <li><hr className="dropdown-divider" /></li>
-                                                <li>
-                                                    <button className="dropdown-item py-2 text-danger" onClick={() => handleDelete(po.id)}>
-                                                        <i className="bi bi-trash me-2"></i> Delete PO
-                                                    </button>
-                                                </li>
+                                                <li><button className="dropdown-item text-danger" onClick={() => handleDelete(po.id)}><i className="bi bi-trash"></i> Delete PO</button></li>
                                             </ul>
                                         </div>
                                     </td>
@@ -368,28 +336,28 @@ const POTab = ({ lead, leadId }) => {
                         </tbody>
                     </table>
                 </div>
-            </div>
+            </SectionCard>
 
-            {/* --- MODALS SECTION --- */}
-            <CreatePOModal 
-                show={showModal} 
-                onClose={handleCloseModal} 
+            {/* --- MODALS --- */}
+            <CreatePOModal
+                show={showModal}
+                onClose={handleCloseModal}
                 leadId={leadId}
                 lead={lead}
                 onSuccess={fetchPOs}
-                editingPO={editingPO} 
+                editingPO={editingPO}
             />
 
-            <SupplierEmailModal 
+            <SupplierEmailModal
                 show={showEmailModal}
                 onClose={() => setShowEmailModal(false)}
                 leadId={leadId}
-                lead={lead} 
+                lead={lead}
             />
 
-            <POPreviewModal 
-                show={showPreviewModal} 
-                onClose={() => setShowPreviewModal(false)} 
+            <POPreviewModal
+                show={showPreviewModal}
+                onClose={() => setShowPreviewModal(false)}
                 poData={selectedPO}
             />
         </div>

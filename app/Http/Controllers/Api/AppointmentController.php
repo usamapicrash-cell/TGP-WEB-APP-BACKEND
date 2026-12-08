@@ -7,12 +7,11 @@ use App\Models\Appointment;
 use App\Models\Lead;
 use App\Models\Email;
 use App\Models\User;
-use App\Models\SmsLog;
 use App\Mail\ScheduleConfirmationMail;
+use App\Services\SmsSender;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Log; // Controller ke top par import zaroori hai
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Crypt;
 
@@ -142,7 +141,6 @@ class AppointmentController extends Controller
         return response()->json($appointments);
     }
 
-    // Site Visit Store
     // Site Visit Store
     public function site_visit_store(Request $request, $leadId)
     {
@@ -365,7 +363,7 @@ class AppointmentController extends Controller
                 // SMS
                 $clientPhone = $lead->phone ?? $lead->client_phone ?? null;
                 if ($clientPhone) {
-                    $this->sendScheduleSms($clientPhone, $appointment, $approvalLink, 'Rescheduled');
+                    $this->sendScheduleSms($clientPhone, $appointment, $approvalLink, 'rescheduled');
                 }
             }
 
@@ -462,14 +460,6 @@ class AppointmentController extends Controller
             $oldStatus = $appointment->status;
             $newStatus = $request->status;
 
-            // if ($oldStatus === $newStatus) {
-            //     return response()->json([
-            //         'success' => true,
-            //         'message' => 'Status is already set to ' . $newStatus,
-            //         'data'    => $appointment
-            //     ], 200);
-            // }
-
             // Status update
             $appointment->status = $newStatus;
             $appointment->save();
@@ -529,8 +519,9 @@ class AppointmentController extends Controller
 
     /**
      * Private Helper function to trigger Mail and log in `emails` table.
+     * $approvalLink optional hai (store() isay bagair call karta tha, jis se error aata tha).
      */
-    private function sendScheduleEmail(Appointment $appointment, string $typeLabel, string $approvalLink)
+    private function sendScheduleEmail(Appointment $appointment, string $typeLabel, ?string $approvalLink = null)
     {
         try {
             $appointment->loadMissing(['lead.gjob']); // 👈 appointment ka glazier load karein
@@ -592,9 +583,13 @@ class AppointmentController extends Controller
     }
 
     /**
-     * Private Helper function to Send SMS via Vonage & Log
+     * Schedule / reschedule SMS.
+     * Bhejna, number normalize karna, sent/failed log karna aur delivery receipt (delivered/failed)
+     * sab SmsSender service sambhalti hai — is liye status ab asli aata hai, hamesha "sent" nahi.
+     *
+     * $kind: 'scheduled' | 'rescheduled'
      */
-    private function sendScheduleSms(string $phone, Appointment $appointment, string $approvalLink)
+    private function sendScheduleSms(string $phone, Appointment $appointment, string $approvalLink, string $kind = 'scheduled')
     {
         try {
             $lead = $appointment->lead;
@@ -602,81 +597,22 @@ class AppointmentController extends Controller
             $formattedDate = date('d M Y', strtotime($appointment->date));
             $formattedTime = date('h:i A', strtotime($appointment->time));
 
-            $messageText = "Hello {$clientName}, your Site Visit has been scheduled for {$formattedDate} at {$formattedTime}. Please review and confirm or leave a note here: {$approvalLink}";
+            $messageText = "Hello {$clientName}, your Site Visit has been {$kind} for {$formattedDate} at {$formattedTime}. Please review and confirm or leave a note here: {$approvalLink}";
 
-            $response = Http::withOptions([
-                'verify' => false,
-                'curl'   => [
-                    CURLOPT_SSL_VERIFYPEER => false,
-                    CURLOPT_SSL_VERIFYHOST => false,
-                ]
-            ])->post('https://rest.nexmo.com/sms/json', [
-                'api_key'    => config('services.vonage.key'),
-                'api_secret' => config('services.vonage.secret'),
-                'to'         => $phone,
-                'from'       => config('services.vonage.sms_from') ?? 'Glazier',
-                'text'       => $messageText
-            ]);
-
-            if ($response->successful()) {
-                $resData = $response->json();
-                $currentMessage = $resData['messages'][0] ?? null;
-
-                if ($currentMessage && $currentMessage['status'] == 0) {
-                    SmsLog::create([
-                        'phone_number'      => $phone,
-                        'type'              => 'outgoing',
-                        'text'              => $messageText,
-                        'vonage_message_id' => $currentMessage['message-id'] ?? null,
-                        'status'            => 'sent'
-                    ]);
-                } else {
-                    Log::error('Vonage SMS Rejection: ' . ($currentMessage['error-text'] ?? 'Unknown Error'));
-                }
-            }
-        } catch (\Exception $e) {
+            SmsSender::send($phone, $messageText);
+        } catch (\Throwable $e) {
             Log::error('Schedule SMS Error: ' . $e->getMessage());
         }
     }
 
-
     /**
-     * Private Helper function to send raw custom SMS via Vonage & Log
+     * Raw custom SMS (e.g. cancellation) — wahi SmsSender service.
      */
     private function sendRawSms(string $phone, string $messageText)
     {
         try {
-            $response = Http::withOptions([
-                'verify' => false,
-                'curl'   => [
-                    CURLOPT_SSL_VERIFYPEER => false,
-                    CURLOPT_SSL_VERIFYHOST => false,
-                ]
-            ])->post('https://rest.nexmo.com/sms/json', [
-                'api_key'    => config('services.vonage.key'),
-                'api_secret' => config('services.vonage.secret'),
-                'to'         => $phone,
-                'from'       => config('services.vonage.sms_from') ?? 'Glazier',
-                'text'       => $messageText
-            ]);
-
-            if ($response->successful()) {
-                $resData = $response->json();
-                $currentMessage = $resData['messages'][0] ?? null;
-
-                if ($currentMessage && $currentMessage['status'] == 0) {
-                    SmsLog::create([
-                        'phone_number'      => $phone,
-                        'type'              => 'outgoing',
-                        'text'              => $messageText,
-                        'vonage_message_id' => $currentMessage['message-id'] ?? null,
-                        'status'            => 'sent'
-                    ]);
-                } else {
-                    Log::error('Vonage Raw SMS Rejection: ' . ($currentMessage['error-text'] ?? 'Unknown Error'));
-                }
-            }
-        } catch (\Exception $e) {
+            SmsSender::send($phone, $messageText);
+        } catch (\Throwable $e) {
             Log::error('Raw SMS Error: ' . $e->getMessage());
         }
     }

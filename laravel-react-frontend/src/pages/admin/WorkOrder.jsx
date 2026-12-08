@@ -201,7 +201,7 @@ const WorkOrder = () => {
     }
 
     return (
-        <div className="wo-page container-fluid px-3 py-2 px-md-4 py-md-3">
+        <div className="wo-page container-fluid px-3 py-2 px-md-0 py-md-3">
             {/* ---------------- Page header ---------------- */}
             <div className="wo-head d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
                 <div>
@@ -420,7 +420,7 @@ const WorkOrder = () => {
 
             <style>{`
                 /* ===== Page: normal scroll ===== */
-                .wo-page { background-color: #f8f9fa; }
+                // .wo-page { background-color: #f8f9fa; }
                 .wo-head, .wo-toolbar { flex-shrink: 0; }
 
                 .wo-chip {

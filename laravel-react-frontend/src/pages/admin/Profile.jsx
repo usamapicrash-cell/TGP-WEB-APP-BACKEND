@@ -132,7 +132,7 @@ const AdminProfile = () => {
         passwordData.current_password && passwordData.new_password && passwordsMatch && !passLoading;
 
     return (
-        <div className="pf-page container-fluid px-3 py-3 px-md-4">
+        <div className="pf-page container-fluid px-3 py-3 px-md-0">
             {/* ---------------- Page header ---------------- */}
             <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
                 <div>
@@ -311,7 +311,9 @@ const AdminProfile = () => {
             </div>
 
             <style>{`
-                .pf-page { background-color: #f8f9fa; min-height: 100%; }
+                .pf-page { 
+                    // background-color: #f8f9fa; 
+                    min-height: 100%; }
 
                 /* ===== Cards ===== */
                 .pf-card {

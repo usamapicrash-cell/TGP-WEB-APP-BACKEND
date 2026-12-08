@@ -661,7 +661,7 @@ const Dialer = () => {
     }, [localDigits, valid, isBusy, clientName, countryCodeOn]);
 
     return (
-        <div className="dl-page container-fluid px-3 py-2 px-md-4 py-md-3">
+        <div className="dl-page container-fluid px-3 py-2 px-md-0 py-md-3">
             {/* ---------------- Page header ---------------- */}
             <div className="dl-head d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
                 <div>
@@ -803,7 +803,7 @@ const Dialer = () => {
                     height: calc(100vh - var(--dl-offset));
                     overflow: hidden;
                     display: flex; flex-direction: column;
-                    background-color: #f8f9fa;
+                    // background-color: #f8f9fa;
                 }
                 .dl-head { flex-shrink: 0; }
                 .dl-head-sub { font-size: .75rem; }

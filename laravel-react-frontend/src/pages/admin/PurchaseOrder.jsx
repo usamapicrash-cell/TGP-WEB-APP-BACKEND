@@ -319,7 +319,7 @@ const AdminPurchaseOrder = () => {
     const isFiltering = searchTerm.trim() !== '' || statusFilter !== 'all';
 
     return (
-        <div className="po-page container-fluid px-3 py-3 px-md-4">
+        <div className="po-page container-fluid px-3 py-3 px-md-0">
             {/* ---------------- Page header ---------------- */}
             <div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-3">
                 <div>
@@ -541,7 +541,9 @@ const AdminPurchaseOrder = () => {
             )}
 
             <style>{`
-                .po-page { background-color: #f8f9fa; min-height: 100%; }
+                .po-page { 
+                    // background-color: #f8f9fa; 
+                    min-height: 100%; }
 
                 @media (max-width: 576px) {
                     .responsive-swal-popup { width: 90% !important; }

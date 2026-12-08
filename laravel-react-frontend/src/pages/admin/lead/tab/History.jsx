@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../../../api/axios';
 import StatusHandler from '../../../../components/StatusHandler';
+import { TabStyles, SectionCard, EmptyState, NAVY } from '../../../../components/TabKit';
 
 const History = ({ leadId }) => {
     const [lead, setLead] = useState(null);
@@ -40,61 +41,59 @@ const History = ({ leadId }) => {
     };
 
     return (
-        <StatusHandler loading={loading} error={error} data={lead} loadingText="Loading History...">
-            <div className="card border-0 shadow-sm p-4" style={{ borderRadius: '12px' }}>
-                <h6 className="text-primary mb-4 small fw-bold text-uppercase">
-                    <i className="bi bi-clock-history me-2"></i>Audit Trail
-                </h6>
-                
-                <div className="position-relative ps-4">
-                    {/* Vertical Timeline Line */}
-                    <div 
-                        className="border-start position-absolute h-100 opacity-25" 
-                        style={{ left: '7px', top: '10px', borderLeftStyle: 'dashed' }}
-                    ></div>
+        <div className="animate__animated animate__fadeIn">
+            <TabStyles />
+            <style>{`
+                .hs-list { position: relative; padding-left: 34px; }
+                .hs-list::before { content: ''; position: absolute; left: 11px; top: 8px; bottom: 8px; width: 2px; background: repeating-linear-gradient(to bottom, #dfe5ee 0 5px, transparent 5px 10px); }
+                .hs-item { position: relative; padding-bottom: 22px; }
+                .hs-item:last-child { padding-bottom: 0; }
+                .hs-dot {
+                    position: absolute; left: -34px; top: 0; width: 24px; height: 24px; border-radius: 50%;
+                    display: flex; align-items: center; justify-content: center; font-size: .6rem;
+                    background: #fff; border: 2px solid #cfd7e4; color: #94a3b8;
+                }
+                .hs-item.latest .hs-dot { border-color: ${NAVY}; background: ${NAVY}; color: #fff; box-shadow: 0 0 0 4px rgba(43,58,103,.12); }
+                .hs-action { font-weight: 700; font-size: .88rem; color: #475569; }
+                .hs-item.latest .hs-action { color: #1e293b; }
+                .hs-desc { margin-top: 6px; padding: 8px 12px; border-radius: 10px; background: #f8fafc; border: 1px solid #eef1f5; color: #64748b; font-size: .8rem; }
+                .hs-meta { margin-top: 6px; font-size: .74rem; color: #94a3b8; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+                .hs-meta strong { color: ${NAVY}; font-weight: 600; }
+            `}</style>
 
+            <StatusHandler loading={loading} error={error} data={lead} loadingText="Loading History...">
+                <SectionCard
+                    icon="bi-clock-history"
+                    title="Audit Trail"
+                    subtitle={`${activities.length} ${activities.length === 1 ? 'event' : 'events'} recorded`}
+                >
                     {activities.length > 0 ? (
-                        activities.map((item, idx) => (
-                            <div key={item.id || idx} className="mb-4 position-relative">
-                                {/* Timeline Dot */}
-                                <div className={`bg-${idx === 0 ? 'primary' : 'secondary'} opacity-${idx === 0 ? '100' : '50'} rounded-circle position-absolute`} 
-                                     style={{ 
-                                         width: '12px', 
-                                         height: '12px', 
-                                         left: '-32px', 
-                                         top: '5px',
-                                         border: '2px solid #fff',
-                                         boxShadow: '0 0 0 2px rgba(13, 110, 253, 0.1)'
-                                     }}>
-                                </div>
+                        <div className="hs-list">
+                            {activities.map((item, idx) => (
+                                <div key={item.id || idx} className={`hs-item ${idx === 0 ? 'latest' : ''}`}>
+                                    <span className="hs-dot"><i className={`bi ${idx === 0 ? 'bi-lightning-charge-fill' : 'bi-circle-fill'}`}></i></span>
 
-                                {/* Event Title (Action) */}
-                                <div className={`small fw-bold ${idx === 0 ? 'text-dark' : 'text-secondary'}`}>
-                                    {item.action}
-                                </div>
+                                    {/* Event Title (Action) */}
+                                    <div className="hs-action">{item.action}</div>
 
-                                {/* Description */}
-                                {item.description && (
-                                    <div className="text-muted small mb-1" style={{ fontSize: '0.8rem' }}>
-                                        {item.description}
+                                    {/* Description */}
+                                    {item.description && <div className="hs-desc">{item.description}</div>}
+
+                                    {/* Meta Info */}
+                                    <div className="hs-meta">
+                                        <i className="bi bi-clock"></i> {formatDateTime(item.created_at)}
+                                        <span>•</span>
+                                        <span>By <strong>{item.user?.name || 'System'}</strong></span>
                                     </div>
-                                )}
-
-                                {/* Meta Info */}
-                                <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                                    {formatDateTime(item.created_at)} • 
-                                    <span className="text-primary ms-1">
-                                        By: {item.user?.name || 'System'}
-                                    </span>
                                 </div>
-                            </div>
-                        ))
+                            ))}
+                        </div>
                     ) : (
-                        <div className="text-muted small">No history records found.</div>
+                        <EmptyState icon="bi-clock-history" title="No history yet" text="No history records found." />
                     )}
-                </div>
-            </div>
-        </StatusHandler>
+                </SectionCard>
+            </StatusHandler>
+        </div>
     );
 };
 

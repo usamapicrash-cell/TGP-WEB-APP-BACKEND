@@ -367,7 +367,7 @@ const Reports = () => {
     const closeAnd = (fn) => () => { fn(); setShowExportMenu(false); };
 
     return (
-        <div className="rp-page container-fluid px-3 py-3 px-md-4">
+        <div className="rp-page container-fluid px-3 py-3 px-md-0">
             {/* ---------------- Header ---------------- */}
             <div className="rp-head mb-3">
                 <div>
@@ -694,7 +694,7 @@ const Reports = () => {
             )}
 
             <style>{`
-                .rp-page { background-color: #f8f9fa; }
+                // .rp-page { background-color: #f8f9fa; }
                 .hide-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
                 .hide-scrollbar::-webkit-scrollbar { display: none; }
 

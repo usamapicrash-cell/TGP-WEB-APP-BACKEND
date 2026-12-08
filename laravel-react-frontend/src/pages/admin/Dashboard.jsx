@@ -224,7 +224,7 @@ const AdminDashboard = () => {
     /* ---------------- Initial skeleton ---------------- */
     if (loading && !dashboardData) {
         return (
-            <div className="db-page container-fluid px-3 py-3 px-md-4">
+            <div className="db-page container-fluid px-3 py-3 px-md-0">
                 <Skeleton style={{ width: '220px', height: '26px', marginBottom: '16px' }} />
                 <div className="db-stats mb-3">
                     {[1, 2, 3, 4].map((i) => <Skeleton key={i} style={{ height: '82px', borderRadius: '18px' }} />)}
@@ -273,7 +273,7 @@ const AdminDashboard = () => {
     const today = new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
 
     return (
-        <div className={`db-page container-fluid px-3 py-3 px-md-4 ${loading ? 'db-dim' : ''}`}>
+        <div className={`db-page container-fluid px-3 py-3 px-md-0 ${loading ? 'db-dim' : ''}`}>
             {/* ---------------- Header ---------------- */}
             <div className="db-head mb-3">
                 <div>
@@ -621,7 +621,7 @@ const AdminDashboard = () => {
    ============================================================ */
 const PageStyles = () => (
     <style>{`
-        .db-page { background-color: #f8f9fa; }
+        // .db-page { background-color: #f8f9fa; }
         .db-page.db-dim .db-stats, .db-page.db-dim .db-grid-3, .db-page.db-dim .db-card { opacity: .65; transition: opacity .2s ease; }
         .db-muted { font-size: .75rem; color: #94a3b8; }
         .db-dot { color: #cbd5e1; margin: 0 4px; }

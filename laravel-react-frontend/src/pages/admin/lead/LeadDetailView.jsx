@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import api from '../../../api/axios';
 import { notify } from '../../../utils/notifier';
 import CreateGlazierModal from '../modal/CreateGlazierModal';
@@ -17,6 +17,43 @@ import ActivityTab from '../workorder/tab/ActivityTab';
 import History from './tab/History';
 import ChatTab from '../workorder/tab/ChatTab';
 import OrderCommunication from '../OrderCommunication';
+
+const BRAND_BLUE = 'var(--primary-blue, #0077c5)';
+const BRAND_NAVY = '#34497e';
+const BRAND_TINT = 'rgba(43, 58, 103, 0.08)';
+const DARK_TEXT = '#393a3d';
+const RED = '#d52b1e';
+
+// Tab key same rakhi hai (renderTabContent isi par chalta hai), sirf icon add kiya
+const TABS = [
+    { key: 'Details', icon: 'bi-person-lines-fill' },
+    { key: 'Quote', icon: 'bi-receipt' },
+    { key: 'Chat', icon: 'bi-chat-dots' },
+    { key: 'Media', icon: 'bi-images' },
+    { key: 'Drawing', icon: 'bi-vector-pen' },
+    { key: 'POs', icon: 'bi-cart' },
+    { key: 'Payments', icon: 'bi-cash-stack' },
+    { key: 'SiteVisits', icon: 'bi-geo-alt' },
+    { key: 'Internal Notes', icon: 'bi-journal-text' },
+    { key: 'History', icon: 'bi-clock-history' },
+];
+
+const getInitials = (name) =>
+    (name || '')
+        .split(' ')
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((n) => n[0].toUpperCase())
+        .join('') || '?';
+
+const statusPill = (status) => {
+    switch ((status || 'lead').toLowerCase()) {
+        case 'won': return { color: '#15803d', bg: '#dcfce7' };
+        case 'quote': return { color: BRAND_NAVY, bg: BRAND_TINT };
+        case 'lead': return { color: '#b45309', bg: '#fef3c7' };
+        default: return { color: '#64748b', bg: '#f1f5f9' };
+    }
+};
 
 const LeadDetailView = ({ lead, onBack, onJobCreated }) => {
     const [activeTab, setActiveTab] = useState('Details');
@@ -37,14 +74,14 @@ const LeadDetailView = ({ lead, onBack, onJobCreated }) => {
     const [assignedIds, setAssignedIds] = useState(() => getInitialGlaziers(lead));
     const [updating, setUpdating] = useState(false);
     const [showDropdown, setShowDropdown] = useState(false);
+    const [glazierSearch, setGlazierSearch] = useState('');
     const [glazierError, setGlazierError] = useState(false); // Convert to Job par glazier missing
     const dropdownRef = useRef(null);
+    const tabsRef = useRef(null);
 
     const [showModal, setShowModal] = useState(false);
     const [showJobModal, setShowJobModal] = useState(false);
     const [showEditModal, setShowEditModal] = useState(false);
-
-    const tabs = ['Details', 'Quote', 'Chat', 'Media', 'Drawing', 'POs', 'Payments', 'SiteVisits', 'Internal Notes', 'History'];
 
     useEffect(() => {
         setCurrentLead(lead);
@@ -56,16 +93,26 @@ const LeadDetailView = ({ lead, onBack, onJobCreated }) => {
         if (assignedIds.length > 0) setGlazierError(false);
     }, [assignedIds]);
 
-    // Outside click to close dropdown menu
+    // Outside click / Esc se dropdown band
     useEffect(() => {
         const handleClickOutside = (event) => {
             if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
                 setShowDropdown(false);
             }
         };
+        const handleEsc = (e) => { if (e.key === 'Escape') setShowDropdown(false); };
         document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
+        document.addEventListener('keydown', handleEsc);
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+            document.removeEventListener('keydown', handleEsc);
+        };
     }, []);
+
+    // Active tab ko tab-bar me center me le aao (mobile par zaroori)
+    useEffect(() => {
+        tabsRef.current?.querySelector('.active')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+    }, [activeTab]);
 
     const fetchLeadDetail = async () => {
         try {
@@ -175,276 +222,225 @@ const LeadDetailView = ({ lead, onBack, onJobCreated }) => {
         }
     };
 
+    // Assigned glaziers ke naam (executives load na hon to lead ke gjob se fallback)
+    const assignedGlaziers = useMemo(
+        () =>
+            assignedIds.map((id) => {
+                const exec = executives.find((e) => Number(e.id) === id);
+                const fromJob = currentLead?.gjob?.glaziers?.find((g) => Number(g.id) === id);
+                return { id, name: exec?.name || fromJob?.name || `Glazier #${id}` };
+            }),
+        [assignedIds, executives, currentLead]
+    );
+
+    const filteredExecutives = useMemo(() => {
+        const q = glazierSearch.trim().toLowerCase();
+        return q ? executives.filter((e) => (e.name || '').toLowerCase().includes(q)) : executives;
+    }, [executives, glazierSearch]);
+
+    if (!currentLead) return null;
+
+    const st = statusPill(currentLead.status);
+    const valueNum = parseFloat(currentLead.value);
+
     return (
-        <div className="p-3 p-md-4">
-            <style>
-                {`
-                    .glazier-chip {
-                        background-color: #eff6ff;
-                        color: #1e40af;
-                        border: 1px solid #bfdbfe;
-                        border-radius: 20px;
-                        padding: 4px 10px;
-                        font-size: 12px;
-                        font-weight: 600;
-                        display: inline-flex;
-                        align-items: center;
-                        gap: 6px;
-                    }
-                    .glazier-chip-remove {
-                        cursor: pointer;
-                        color: #3b82f6;
-                        border-radius: 50%;
-                        display: inline-flex;
-                        align-items: center;
-                        justify-content: center;
-                    }
-                    .glazier-chip-remove:hover {
-                        color: #1d4ed8;
-                        background-color: #dbeafe;
-                    }
-                    .glazier-dropdown-menu {
-                        position: absolute;
-                        right: 0;
-                        top: 110%;
-                        width: 250px;
-                        max-height: 280px;
-                        overflow-y: auto;
-                        background: #ffffff;
-                        border-radius: 12px;
-                        box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
-                        border: 1px solid #e2e8f0;
-                        z-index: 100;
-                        padding: 8px;
-                    }
-                    .glazier-item {
-                        padding: 8px 12px;
-                        border-radius: 8px;
-                        cursor: pointer;
-                        transition: background-color 0.15s ease;
-                        display: flex;
-                        align-items: center;
-                        justify-content: space-between;
-                    }
-                    .glazier-item:hover {
-                        background-color: #f8fafc;
-                    }
-                    .assign-btn-error {
-                        border-color: #dc3545 !important;
-                        color: #dc3545 !important;
-                        box-shadow: 0 0 0 3px rgba(220, 53, 69, 0.15) !important;
-                        animation: assign-shake 0.4s ease;
-                    }
-                    @keyframes assign-shake {
-                        0%, 100% { transform: translateX(0); }
-                        20%, 60% { transform: translateX(-4px); }
-                        40%, 80% { transform: translateX(4px); }
-                    }
-                    .nav-pill-btn {
-                        border-radius: 8px;
-                        font-size: 0.85rem;
-                        font-weight: 500;
-                        color: #64748b;
-                        transition: all 0.2s ease;
-                        background: transparent;
-                    }
-                    .nav-pill-btn.active {
-                        background-color: #ffffff !important;
-                        color: #34497e !important;
-                        box-shadow: 0 1px 3px rgba(0,0,0,0.08) !important;
-                        font-weight: 600;
-                    }
-                    .no-scrollbar::-webkit-scrollbar { display: none; }
-                    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-                    .btn-convert-job {
-                        background-color: #34497e !important;
-                        border: none !important;
-                        border-radius: 8px !important;
-                        height: 38px !important;
-                        font-size: 13px !important;
-                        font-weight: 600 !important;
-                    }
-                    .btn-convert-job:hover { background-color: #283863 !important; }
-                    .back-link { color: #64748b; font-size: 13px; }
-                    .back-link:hover { color: #1e293b; }
-                `}
-            </style>
+        <div className="ldv-page container-fluid px-3 py-3 px-md-4">
+            {/* ---------------- Back ---------------- */}
+            <button type="button" className="ldv-back" onClick={onBack}>
+                <i className="bi bi-arrow-left"></i> Back to leads
+            </button>
 
-            {/* Header Section */}
-            <div className="mb-4">
-                <div className="mb-2">
-                    <button 
-                        className="btn btn-link text-decoration-none p-0 back-link fw-medium d-inline-flex align-items-center" 
-                        onClick={onBack}
-                    >
-                        <i className="bi bi-arrow-left me-1"></i> Back to Leads
-                    </button>
-                </div>
+            {/* ---------------- Hero ---------------- */}
+            <div className="ldv-hero">
+                <div className="ldv-hero-main">
+                    <div className="ldv-avatar">{getInitials(currentLead.client_name)}</div>
 
-                <div className="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3">
-                    
-                    {/* Left Info Area */}
-                    <div className="d-flex flex-column gap-1">
-                        <div className="d-flex align-items-center flex-wrap gap-2">
-                            <h2 className="fw-bold text-dark mb-0 fs-5">{currentLead.client_name}</h2>
-                            <span className="badge bg-success-subtle text-success px-2.5 py-1 rounded-pill small fw-semibold">
-                                {currentLead.status?.toUpperCase() || 'LEAD'}
+                    <div className="ldv-info">
+                        <div className="ldv-title-row">
+                            <h2 className="ldv-name">{currentLead.client_name}</h2>
+                            <span className="ldv-pill" style={{ color: st.color, backgroundColor: st.bg }}>
+                                {currentLead.status || 'lead'}
                             </span>
                         </div>
 
-                        {/* Selected Glaziers Badges List */}
-                        <div className="d-flex align-items-center flex-wrap gap-1.5 mt-1">
-                            {assignedIds.length === 0 ? (
-                                <span
-                                    className={`small italic ${glazierError ? 'text-danger fw-semibold' : 'text-muted'}`}
-                                    style={{ fontSize: '12px' }}
-                                >
-                                    <i className="bi bi-exclamation-circle me-1"></i>
-                                    {glazierError
-                                        ? 'At least one glazier must be assigned to convert this lead to a job'
-                                        : 'No glaziers assigned yet'}
-                                </span>
-                            ) : (
-                                assignedIds.map(id => {
-                                    const exec = executives.find(e => Number(e.id) === id);
-                                    if (!exec) return null;
-                                    return (
-                                        <span key={id} className="glazier-chip me-2">
-                                            <i className="bi bi-person-fill text-primary"></i>
-                                            {exec.name}
-                                            <i 
-                                                className="bi bi-x glazier-chip-remove fs-6" 
-                                                onClick={() => handleToggleGlazier(id)}
-                                                title="Remove"
-                                            ></i>
-                                        </span>
-                                    );
-                                })
+                        <div className="ldv-meta">
+                            <span className="ldv-lead-no">{currentLead.lead_number}</span>
+                            <span className="ldv-dot">•</span>
+                            <span className="ldv-type">{currentLead.lead_type?.name || 'Residential'}</span>
+                            {!Number.isNaN(valueNum) && valueNum > 0 && (
+                                <>
+                                    <span className="ldv-dot">•</span>
+                                    <span className="ldv-value">${valueNum.toLocaleString()}</span>
+                                </>
                             )}
                         </div>
 
-                        <div className="text-muted small d-flex align-items-center gap-2 mt-1">
-                            <span className="fw-semibold text-dark">{currentLead.lead_number}</span>
-                            <span>•</span>
-                            <span className="text-uppercase tracking-wide">{currentLead.lead_type?.name || 'RESIDENTIAL'}</span>
-                        </div>
-                    </div>
-
-                    {/* Right Side Actions & Assign Button */}
-                    <div className="d-flex align-items-center flex-wrap gap-2 gap-sm-3 mt-1 mt-lg-0">
-                        {currentLead && (
-                            <div className="d-flex align-items-center me-1">
-                                <OrderCommunication 
-                                    phoneNumber={currentLead?.phone} 
-                                    clientName={currentLead?.client_name || 'Customer'} 
-                                />
+                        {(currentLead.phone || currentLead.email) && (
+                            <div className="ldv-contact">
+                                {currentLead.phone && (
+                                    <a href={`tel:${currentLead.phone}`}><i className="bi bi-telephone"></i>{currentLead.phone}</a>
+                                )}
+                                {currentLead.email && (
+                                    <a href={`mailto:${currentLead.email}`} className="text-truncate"><i className="bi bi-envelope"></i>{currentLead.email}</a>
+                                )}
                             </div>
                         )}
 
-                        {/* Modern Glazier Assign Dropdown */}
-                        <div className="position-relative" ref={dropdownRef}>
+                        {/* Assigned glaziers */}
+                        <div className="ldv-glaziers">
+                            {assignedGlaziers.length === 0 ? (
+                                <span className={`ldv-no-glazier ${glazierError ? 'error' : ''}`}>
+                                    <i className="bi bi-exclamation-circle"></i>
+                                    {glazierError
+                                        ? 'Assign at least one glazier to convert this lead to a job'
+                                        : 'No glaziers assigned yet'}
+                                </span>
+                            ) : (
+                                assignedGlaziers.map((g) => (
+                                    <span key={g.id} className="ldv-gchip">
+                                        <span className="ldv-gchip-av">{getInitials(g.name)}</span>
+                                        <span className="text-truncate">{g.name}</span>
+                                        <button
+                                            type="button"
+                                            className="ldv-gchip-x"
+                                            onClick={() => handleToggleGlazier(g.id)}
+                                            disabled={updating}
+                                            title="Remove"
+                                        >
+                                            <i className="bi bi-x"></i>
+                                        </button>
+                                    </span>
+                                ))
+                            )}
+                        </div>
+                    </div>
+                </div>
+
+                {/* Actions */}
+                <div className="ldv-actions">
+                    <div className="ldv-actions-top">
+                        <div className="ldv-comm">
+                            <OrderCommunication
+                                phoneNumber={currentLead?.phone}
+                                clientName={currentLead?.client_name || 'Customer'}
+                            />
+                        </div>
+
+                        {/* Assign glaziers dropdown */}
+                        <div className="ldv-assign-wrap" ref={dropdownRef}>
                             <button
-                                key={glazierError ? 'assign-error' : 'assign-normal'} /* error par shake animation dobara chale */
-                                className={`btn btn-white border px-3 d-flex align-items-center gap-2 shadow-sm ${glazierError ? 'assign-btn-error' : ''}`}
-                                style={{ height: '38px', borderRadius: '8px', fontSize: '13px', fontWeight: 600, color: '#334155' }}
+                                key={glazierError ? 'assign-error' : 'assign-normal'} /* error par shake dobara chale */
+                                type="button"
+                                className={`ldv-btn ghost ldv-assign-btn ${glazierError ? 'error' : ''}`}
                                 onClick={() => setShowDropdown(!showDropdown)}
                                 disabled={updating}
                             >
-                                <i className={`bi bi-people fs-6 ${glazierError ? 'text-danger' : 'text-primary'}`}></i>
-                                <span>Assign Glaziers ({assignedIds.length})</span>
-                                <i className={`bi bi-chevron-${showDropdown ? 'up' : 'down'} ms-1 text-muted small`}></i>
+                                <i className="bi bi-people"></i>
+                                <span>Assign glaziers</span>
+                                <em>{assignedIds.length}</em>
+                                <i className={`bi bi-chevron-${showDropdown ? 'up' : 'down'} ldv-caret`}></i>
                             </button>
 
                             {showDropdown && (
-                                <div className="glazier-dropdown-menu">
-                                    <div className="px-2 py-1 mb-1 border-bottom d-flex justify-content-between align-items-center">
-                                        <span className="fw-bold text-dark small" style={{ fontSize: '11px', letterSpacing: '0.5px' }}>
-                                            SELECT GLAZIERS
-                                        </span>
-                                        {updating && (
-                                            <div className="spinner-border spinner-border-sm text-primary" role="status"></div>
+                                <div className="ldv-menu">
+                                    <div className="ldv-menu-head">
+                                        <span>Select glaziers</span>
+                                        {updating && <span className="spinner-border spinner-border-sm" style={{ color: BRAND_NAVY }}></span>}
+                                    </div>
+
+                                    {executives.length > 6 && (
+                                        <div className="ldv-menu-search">
+                                            <i className="bi bi-search"></i>
+                                            <input
+                                                type="text"
+                                                placeholder="Search glazier"
+                                                value={glazierSearch}
+                                                onChange={(e) => setGlazierSearch(e.target.value)}
+                                            />
+                                        </div>
+                                    )}
+
+                                    <div className="ldv-menu-list">
+                                        {executives.length === 0 ? (
+                                            <div className="ldv-menu-empty">No glaziers found</div>
+                                        ) : filteredExecutives.length === 0 ? (
+                                            <div className="ldv-menu-empty">No match</div>
+                                        ) : (
+                                            filteredExecutives.map((exec) => {
+                                                const isSelected = assignedIds.includes(Number(exec.id));
+                                                return (
+                                                    <button
+                                                        type="button"
+                                                        key={exec.id}
+                                                        className={`ldv-menu-item ${isSelected ? 'selected' : ''}`}
+                                                        onClick={() => handleToggleGlazier(exec.id)}
+                                                    >
+                                                        <span className="ldv-gchip-av">{getInitials(exec.name)}</span>
+                                                        <span className="ldv-menu-name text-truncate">{exec.name}</span>
+                                                        <span className="ldv-check">{isSelected && <i className="bi bi-check-lg"></i>}</span>
+                                                    </button>
+                                                );
+                                            })
                                         )}
                                     </div>
 
-                                    {executives.length === 0 ? (
-                                        <div className="text-center p-3 text-muted small">No glaziers found</div>
-                                    ) : (
-                                        executives.map(exec => {
-                                            const isSelected = assignedIds.includes(Number(exec.id));
-                                            return (
-                                                <div 
-                                                    key={exec.id} 
-                                                    className="glazier-item"
-                                                    onClick={() => handleToggleGlazier(exec.id)}
-                                                >
-                                                    <span className="small fw-medium text-dark">{exec.name}</span>
-                                                    <input 
-                                                        type="checkbox" 
-                                                        className="form-check-input ms-2 cursor-pointer"
-                                                        checked={isSelected}
-                                                        onChange={() => {}} // handled by div click
-                                                    />
-                                                </div>
-                                            );
-                                        })
-                                    )}
+                                    <div className="ldv-menu-foot">
+                                        <span>{assignedIds.length} selected</span>
+                                        <button type="button" onClick={() => { setShowModal(true); setShowDropdown(false); }}>
+                                            <i className="bi bi-plus-lg"></i> New glazier
+                                        </button>
+                                    </div>
                                 </div>
                             )}
                         </div>
-
-                        {/* Edit Button */}
-                        <button 
-                            onClick={() => setShowEditModal(true)} 
-                            className="btn btn-outline-secondary px-3 shadow-sm text-nowrap d-inline-flex align-items-center justify-content-center"
-                            style={{ borderRadius: '8px', height: '38px', fontSize: '13px', fontWeight: 600 }}
-                        >
-                            <i className="bi bi-pencil-square me-2"></i> Edit
-                        </button>
-
-                        {/* Convert Button (glazier validation ke sath) */}
-                        <button 
-                            onClick={handleConvertClick} 
-                            className="btn btn-primary btn-convert-job px-3 shadow-sm text-nowrap d-inline-flex align-items-center justify-content-center" 
-                        >
-                            <i className="bi bi-briefcase me-2"></i> Convert to Job
-                        </button>
                     </div>
 
+                    <div className="ldv-actions-bottom">
+                        <button type="button" className="ldv-btn ghost" onClick={() => setShowEditModal(true)}>
+                            <i className="bi bi-pencil-square"></i> Edit
+                        </button>
+                        {/* Convert Button (glazier validation ke sath) */}
+                        <button type="button" className="ldv-btn primary" onClick={handleConvertClick}>
+                            <i className="bi bi-briefcase"></i> Convert to job
+                        </button>
+                    </div>
                 </div>
             </div>
 
-            {/* Navigation Tabs Bar */}
-            <div className="d-flex p-1 mb-4 align-items-center rounded-3" style={{ backgroundColor: 'rgb(245, 247, 249)' }}>
-                <div className="d-flex align-items-center gap-1 overflow-x-auto no-scrollbar py-1 px-1 w-100">
-                    {tabs.map((tab) => (
+            {/* ---------------- Tabs ---------------- */}
+            <div className="ldv-tabs-wrap">
+                <div className="ldv-tabs hide-scrollbar" ref={tabsRef}>
+                    {TABS.map((t) => (
                         <button
-                            key={tab}
-                            onClick={() => setActiveTab(tab)}
-                            className={`btn border-0 py-2 px-3 nav-pill-btn text-nowrap ${activeTab === tab ? 'active' : ''}`}
+                            key={t.key}
+                            type="button"
+                            className={`ldv-tab ${activeTab === t.key ? 'active' : ''}`}
+                            onClick={() => setActiveTab(t.key)}
                         >
-                            {tab}
+                            <i className={`bi ${t.icon}`}></i>
+                            <span>{t.key}</span>
                         </button>
                     ))}
                 </div>
             </div>
 
-            {/* Active Tab Panel */}
-            <div className="tab-content-container">
+            {/* ---------------- Active tab ---------------- */}
+            <div className="ldv-content tab-content-container">
                 {renderTabContent()}
             </div>
 
-            {/* Modals */}
-            <ConvertToJobModal 
+            {/* ---------------- Modals ---------------- */}
+            <ConvertToJobModal
                 show={showJobModal}
                 onClose={() => setShowJobModal(false)}
                 lead={currentLead}
                 onSuccess={onJobCreated}
             />
 
-            <CreateGlazierModal 
-                show={showModal} 
-                onClose={() => setShowModal(false)} 
-                onGlazierCreated={fetchGlaziers} 
+            <CreateGlazierModal
+                show={showModal}
+                onClose={() => setShowModal(false)}
+                onGlazierCreated={fetchGlaziers}
             />
 
             <EditLeadModal
@@ -453,6 +449,179 @@ const LeadDetailView = ({ lead, onBack, onJobCreated }) => {
                 lead={currentLead}
                 onLeadUpdated={fetchLeadDetail}
             />
+
+            <style>{`
+                .ldv-page { background-color: #f8f9fa; }
+                .hide-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
+                .hide-scrollbar::-webkit-scrollbar { display: none; }
+
+                /* ===== Back ===== */
+                .ldv-back {
+                    display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; margin-bottom: 10px;
+                    border: 1.5px solid #e5e9f0; border-radius: 999px; background: #fff; color: #64748b;
+                    font-size: .78rem; font-weight: 600; transition: background-color .15s ease, color .15s ease;
+                }
+                .ldv-back:hover { background: #f1f3f5; color: ${DARK_TEXT}; }
+
+                /* ===== Hero ===== */
+                .ldv-hero {
+                    display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; flex-wrap: wrap;
+                    padding: 18px 20px; background: #fff; border: 1px solid #eef1f5; border-radius: 18px;
+                    box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05);
+                }
+                .ldv-hero-main { display: flex; align-items: flex-start; gap: 16px; min-width: 0; flex: 1 1 380px; }
+                .ldv-avatar {
+                    width: 56px; height: 56px; border-radius: 50%; flex-shrink: 0;
+                    display: inline-flex; align-items: center; justify-content: center;
+                    background: ${BRAND_NAVY}; color: #fff; font-weight: 700; font-size: 1.1rem; letter-spacing: .02em;
+                    box-shadow: 0 0 0 4px ${BRAND_TINT};
+                }
+                .ldv-info { min-width: 0; flex: 1; }
+                .ldv-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+                .ldv-name { margin: 0; font-size: 1.15rem; font-weight: 700; color: ${DARK_TEXT}; line-height: 1.2; }
+                .ldv-pill {
+                    display: inline-flex; align-items: center; padding: 3px 11px; border-radius: 999px;
+                    font-size: .66rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em;
+                }
+                .ldv-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: .78rem; color: #7b8794; }
+                .ldv-lead-no { font-weight: 700; color: ${BRAND_NAVY}; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+                .ldv-type { text-transform: uppercase; letter-spacing: .04em; font-size: .7rem; font-weight: 600; }
+                .ldv-value { font-weight: 700; color: ${DARK_TEXT}; }
+                .ldv-dot { color: #cbd5e1; }
+                .ldv-contact { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin-top: 6px; min-width: 0; }
+                .ldv-contact a { display: inline-flex; align-items: center; gap: 6px; font-size: .76rem; color: #64748b; text-decoration: none; min-width: 0; }
+                .ldv-contact a:hover { color: ${BRAND_BLUE}; }
+                .ldv-contact i { color: #b0b9c6; }
+
+                .ldv-glaziers { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+                .ldv-no-glazier { display: inline-flex; align-items: center; gap: 6px; font-size: .74rem; color: #94a3b8; }
+                .ldv-no-glazier.error { color: ${RED}; font-weight: 600; }
+                .ldv-gchip {
+                    display: inline-flex; align-items: center; gap: 6px; max-width: 200px; padding: 3px 6px 3px 4px; border-radius: 999px;
+                    background: ${BRAND_TINT}; color: ${BRAND_NAVY}; font-size: .72rem; font-weight: 700;
+                }
+                .ldv-gchip-av {
+                    width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0; font-size: .58rem; font-weight: 700;
+                    display: inline-flex; align-items: center; justify-content: center; background: ${BRAND_NAVY}; color: #fff;
+                }
+                .ldv-gchip-x {
+                    width: 18px; height: 18px; border: 0; border-radius: 50%; background: transparent; color: ${BRAND_NAVY};
+                    display: inline-flex; align-items: center; justify-content: center; font-size: 1rem; padding: 0; flex-shrink: 0;
+                }
+                .ldv-gchip-x:hover:not(:disabled) { background: rgba(43,58,103,.15); }
+                .ldv-gchip-x:disabled { opacity: .5; }
+
+                /* ===== Actions ===== */
+                .ldv-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex-shrink: 0; }
+                .ldv-actions-top, .ldv-actions-bottom { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+                .ldv-comm { display: flex; align-items: center; }
+                .ldv-btn {
+                    display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px;
+                    border-radius: 14px; font-weight: 700; font-size: .8rem; white-space: nowrap;
+                    transition: transform .1s ease, filter .15s ease, background-color .15s ease;
+                }
+                .ldv-btn:active { transform: scale(.98); }
+                .ldv-btn.primary { border: 0; background: ${BRAND_NAVY}; color: #fff; box-shadow: 0 6px 14px rgba(16,24,40,.14); }
+                .ldv-btn.primary:hover { filter: brightness(1.1); }
+                .ldv-btn.ghost { border: 1.5px solid #e5e9f0; background: #fff; color: ${DARK_TEXT}; }
+                .ldv-btn.ghost:hover:not(:disabled) { background: #f6f8fb; }
+                .ldv-btn:disabled { opacity: .6; }
+                .ldv-assign-btn i:first-child { color: ${BRAND_BLUE}; font-size: .95rem; }
+                .ldv-assign-btn em {
+                    font-style: normal; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; font-size: .66rem; font-weight: 700;
+                    background: ${BRAND_TINT}; color: ${BRAND_NAVY}; display: inline-flex; align-items: center; justify-content: center;
+                }
+                .ldv-caret { font-size: .65rem; color: #94a3b8; }
+                .ldv-assign-btn.error { border-color: ${RED}; color: ${RED}; box-shadow: 0 0 0 3px rgba(213,43,30,.14); animation: ldv-shake .4s ease; }
+                .ldv-assign-btn.error i:first-child { color: ${RED}; }
+                @keyframes ldv-shake { 0%,100% { transform: translateX(0); } 20%,60% { transform: translateX(-4px); } 40%,80% { transform: translateX(4px); } }
+
+                /* ===== Assign dropdown ===== */
+                .ldv-assign-wrap { position: relative; }
+                .ldv-menu {
+                    position: absolute; right: 0; top: calc(100% + 8px); width: 280px; z-index: 60; padding: 8px;
+                    background: #fff; border: 1px solid #eef1f5; border-radius: 16px; box-shadow: 0 14px 34px rgba(16,24,40,.18);
+                    animation: ldv-pop .12s ease;
+                }
+                @keyframes ldv-pop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+                .ldv-menu-head {
+                    display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 8px;
+                    font-size: .64rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8;
+                }
+                .ldv-menu-search {
+                    display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; margin-bottom: 6px;
+                    background: #f8fafc; border: 1.5px solid #e5e9f0; border-radius: 10px; color: #94a3b8;
+                }
+                .ldv-menu-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: .8rem; color: ${DARK_TEXT}; }
+                .ldv-menu-list { max-height: 240px; overflow-y: auto; }
+                .ldv-menu-list::-webkit-scrollbar { width: 5px; }
+                .ldv-menu-list::-webkit-scrollbar-thumb { background: #cbd5e0; border-radius: 10px; }
+                .ldv-menu-item {
+                    width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: 0; border-radius: 10px;
+                    background: transparent; text-align: left; transition: background-color .15s ease;
+                }
+                .ldv-menu-item:hover { background: #f6f8fb; }
+                .ldv-menu-item.selected { background: ${BRAND_TINT}; }
+                .ldv-menu-name { flex: 1; min-width: 0; font-size: .82rem; font-weight: 600; color: ${DARK_TEXT}; }
+                .ldv-check {
+                    width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid #d5dbe4; flex-shrink: 0; font-size: .8rem;
+                    display: inline-flex; align-items: center; justify-content: center; color: #fff; transition: all .15s ease;
+                }
+                .ldv-menu-item.selected .ldv-check { background: ${BRAND_NAVY}; border-color: ${BRAND_NAVY}; }
+                .ldv-menu-empty { padding: 18px 8px; text-align: center; font-size: .78rem; color: #94a3b8; }
+                .ldv-menu-foot {
+                    display: flex; align-items: center; justify-content: space-between; margin-top: 6px; padding: 8px 8px 2px;
+                    border-top: 1px solid #eef1f5; font-size: .72rem; color: #94a3b8;
+                }
+                .ldv-menu-foot button {
+                    border: 0; background: ${BRAND_TINT}; color: ${BRAND_NAVY}; font-size: .72rem; font-weight: 700;
+                    padding: 5px 12px; border-radius: 999px;
+                }
+                .ldv-menu-foot button:hover { filter: brightness(.95); }
+
+                /* ===== Tabs ===== */
+                .ldv-tabs-wrap { margin: 14px 0; }
+                .ldv-tabs {
+                    display: flex; gap: 4px; padding: 3px; background: #eceff3; border-radius: 14px; overflow-x: auto; max-width: 100%;
+                    width: fit-content;
+                }
+                .ldv-tab {
+                    flex-shrink: 0; display: inline-flex; align-items: center; gap: 7px; border: 0; background: transparent; color: #6c757d;
+                    padding: 8px 14px; border-radius: 11px; font-size: .78rem; font-weight: 600; white-space: nowrap; transition: all .15s ease;
+                }
+                .ldv-tab i { font-size: .85rem; }
+                .ldv-tab:hover:not(.active) { color: ${DARK_TEXT}; }
+                .ldv-tab.active { background: #fff; color: ${BRAND_NAVY}; box-shadow: 0 2px 8px rgba(16,24,40,.1); }
+
+                .ldv-content { min-width: 0; }
+
+                /* ===== Tablet ===== */
+                @media (max-width: 991.98px) {
+                    .ldv-actions { align-items: stretch; width: 100%; }
+                    .ldv-actions-top, .ldv-actions-bottom { justify-content: flex-start; }
+                    .ldv-menu { right: auto; left: 0; }
+                }
+
+                /* ===== Mobile ===== */
+                @media (max-width: 767.98px) {
+                    .ldv-page { padding-left: 10px !important; padding-right: 10px !important; }
+                    .ldv-hero { padding: 14px; gap: 14px; border-radius: 16px; }
+                    .ldv-hero-main { flex-basis: 100%; gap: 12px; }
+                    .ldv-avatar { width: 46px; height: 46px; font-size: .95rem; }
+                    .ldv-name { font-size: 1.05rem; }
+
+                    .ldv-actions-top { flex-wrap: nowrap; }
+                    .ldv-assign-wrap { flex: 1; min-width: 0; }
+                    .ldv-assign-btn { width: 100%; padding: 0 12px; }
+                    .ldv-assign-btn span { overflow: hidden; text-overflow: ellipsis; }
+                    .ldv-actions-bottom { display: grid; grid-template-columns: 1fr 1fr; }
+                    .ldv-menu { width: min(300px, calc(100vw - 40px)); }
+
+                    .ldv-tabs-wrap { margin: 12px 0; }
+                    .ldv-tabs { width: 100%; }
+                    .ldv-tab { padding: 8px 12px; }
+                }
+            `}</style>
         </div>
     );
 };

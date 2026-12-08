@@ -5,6 +5,23 @@ import { notify } from '../../../../utils/notifier';
 import { toast } from 'react-hot-toast';
 import StatusHandler from '../../../../components/StatusHandler';
 
+const BRAND_BLUE = 'var(--primary-blue, #0077c5)';
+const BRAND_NAVY = '#34497e';
+const BRAND_TINT = 'rgba(43, 58, 103, 0.08)';
+const DARK_TEXT = '#393a3d';
+const RED = '#d52b1e';
+
+const money = (n) =>
+    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Number(n) || 0);
+
+const STATUS_META = {
+    draft: { label: 'Draft', color: '#b45309', bg: '#fef3c7' },
+    sent: { label: 'Sent', color: '#0288d1', bg: '#e1f5fe' },
+    approved: { label: 'Approved', color: '#15803d', bg: '#dcfce7' },
+    rejected: { label: 'Rejected', color: '#b91c1c', bg: '#fde8e6' },
+};
+const statusMeta = (s) => STATUS_META[(s || 'draft').toLowerCase()] || STATUS_META.draft;
+
 // --- Custom QuickBooks Searchable Dropdown Component ---
 const QBItemSelector = ({ value, onSelect, qbItems, onOpenCreateModal }) => {
     const [searchTerm, setSearchTerm] = useState(value?.item_name || '');
@@ -21,64 +38,63 @@ const QBItemSelector = ({ value, onSelect, qbItems, onOpenCreateModal }) => {
                 setIsOpen(false);
             }
         };
-        document.addEventListener("mousedown", handleClickOutside);
-        return () => document.removeEventListener("mousedown", handleClickOutside);
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
     const filteredItems = useMemo(() => {
         if (!searchTerm) return qbItems;
-        return qbItems.filter(i => i.name.toLowerCase().includes(searchTerm.toLowerCase()));
+        return qbItems.filter((i) => i.name.toLowerCase().includes(searchTerm.toLowerCase()));
     }, [qbItems, searchTerm]);
 
     return (
-        <div className="position-relative" ref={wrapperRef}>
-            <input
-                type="text"
-                className="form-control quote-input-custom py-2 px-3 rounded-3"
-                placeholder="Search QB item..."
-                value={searchTerm}
-                onChange={(e) => {
-                    setSearchTerm(e.target.value);
-                    setIsOpen(true);
-                }}
-                onFocus={() => setIsOpen(true)}
-            />
+        <div className="qt-selector" ref={wrapperRef}>
+            <div className="qt-input-wrap">
+                <i className="bi bi-search"></i>
+                <input
+                    type="text"
+                    placeholder="Search QB item"
+                    value={searchTerm}
+                    onChange={(e) => {
+                        setSearchTerm(e.target.value);
+                        setIsOpen(true);
+                    }}
+                    onFocus={() => setIsOpen(true)}
+                />
+            </div>
+
             {isOpen && (
-                <div
-                    className="position-absolute start-0 top-100 w-100 bg-white shadow-lg border rounded-3 mt-1 overflow-auto custom-dropdown-menu"
-                    style={{ maxHeight: '240px', zIndex: 1050, minWidth: '220px' }}
-                >
-                    {/* Fixed Top Option to Create New Item */}
+                <div className="qt-menu">
+                    {/* Fixed top option: create new item */}
                     <button
                         type="button"
-                        className="dropdown-item py-2 px-3 text-primary fw-bold bg-light border-bottom d-flex align-items-center"
+                        className="qt-menu-create"
                         onClick={() => {
                             setIsOpen(false);
                             onOpenCreateModal(searchTerm);
                         }}
                     >
-                        <i className="bi bi-plus-circle-fill me-2"></i>
-                        + Create New QB Item
+                        <i className="bi bi-plus-circle-fill"></i> Create new QB item
                     </button>
 
                     {filteredItems.length > 0 ? (
-                        filteredItems.map(item => (
+                        filteredItems.map((item) => (
                             <button
                                 key={item.id}
                                 type="button"
-                                className="dropdown-item py-2 px-3 text-wrap text-start border-bottom-subtle hover-bg-light"
+                                className="qt-menu-item"
                                 onClick={() => {
                                     onSelect(item);
                                     setSearchTerm(item.name);
                                     setIsOpen(false);
                                 }}
                             >
-                                <div className="fw-semibold text-dark small">{item.name}</div>
-                                {item.unit_price > 0 && <small className="text-muted d-block">${item.unit_price}</small>}
+                                <span className="qt-menu-name">{item.name}</span>
+                                {item.unit_price > 0 && <span className="qt-menu-price">${item.unit_price}</span>}
                             </button>
                         ))
                     ) : (
-                        <div className="p-3 text-muted small text-center">No matching QB items</div>
+                        <div className="qt-menu-empty">No matching QB items</div>
                     )}
                 </div>
             )}
@@ -88,12 +104,12 @@ const QBItemSelector = ({ value, onSelect, qbItems, onOpenCreateModal }) => {
 
 // --- Side Drawer Modal Component for Creating QB Item ---
 const CreateQBItemDrawer = ({ show, onClose, initialName, onSuccess }) => {
-    const [formData, setFormData] = useState({ name: '', description: '', unit_price: 0 });
+    const [formData, setFormData] = useState({ name: '', description: '', unit_price: '' });
     const [submitting, setSubmitting] = useState(false);
 
     useEffect(() => {
         if (show) {
-            setFormData({ name: initialName || '', description: '', unit_price: 0 });
+            setFormData({ name: initialName || '', description: '', unit_price: '' });
         }
     }, [show, initialName]);
 
@@ -110,17 +126,20 @@ const CreateQBItemDrawer = ({ show, onClose, initialName, onSuccess }) => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        if (!formData.name.trim()) return notify.error("Item name is required");
+        if (!formData.name.trim()) return notify.error('Item name is required');
 
         setSubmitting(true);
         const toastId = toast.loading(`Adding "${formData.name}" to QuickBooks...`);
         try {
-            const res = await api.post('/quickbooks/create-item', formData);
-            toast.success("Item successfully created in QuickBooks!", { id: toastId });
+            const res = await api.post('/quickbooks/create-item', {
+                ...formData,
+                unit_price: parseFloat(formData.unit_price) || 0,
+            });
+            toast.success('Item successfully created in QuickBooks!', { id: toastId });
             onSuccess(res.data.item);
             onClose();
         } catch (err) {
-            toast.error(err?.response?.data?.message || "Failed to create item in QuickBooks", { id: toastId });
+            toast.error(err?.response?.data?.message || 'Failed to create item in QuickBooks', { id: toastId });
         } finally {
             setSubmitting(false);
         }
@@ -130,129 +149,87 @@ const CreateQBItemDrawer = ({ show, onClose, initialName, onSuccess }) => {
         <>
             <style>
                 {`
-                    .qb-drawer-backdrop {
-                        position: fixed;
-                        inset: 0;
-                        background: rgba(15, 23, 42, 0.45);
-                        z-index: 1055;
-                        animation: qbFadeIn 0.15s ease-out;
+                    .qtd-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.5); z-index: 1055; animation: qtd-fade .15s ease-out; }
+                    .qtd {
+                        position: fixed; top: 0; right: 0; height: 100vh; height: 100dvh; width: 420px; max-width: 94vw; z-index: 1060;
+                        background: #fff; display: flex; flex-direction: column; box-shadow: -20px 0 50px rgba(0,0,0,.2);
+                        animation: qtd-slide .2s ease-out;
                     }
-                    .qb-drawer {
-                        position: fixed;
-                        top: 0;
-                        right: 0;
-                        height: 100vh;
-                        width: 400px;
-                        max-width: 92vw;
-                        background: #fff;
-                        z-index: 1060;
-                        display: flex;
-                        flex-direction: column;
-                        animation: qbSlideIn 0.2s ease-out;
+                    .qtd-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 18px; border-bottom: 1px solid #eef1f5; }
+                    .qtd-icon {
+                        width: 38px; height: 38px; border-radius: 12px; background: ${BRAND_NAVY}; color: #fff; font-size: 1.05rem;
+                        display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
                     }
-                    .qb-drawer-header {
-                        display: flex;
-                        align-items: center;
-                        justify-content: space-between;
-                        padding: 1.1rem 1.25rem;
-                        border-bottom: 1px solid #eef1f5;
-                        background: #fafbfc;
+                    .qtd-close {
+                        width: 34px; height: 34px; border: 0; border-radius: 10px; background: #f1f3f5; color: #64748b;
+                        display: inline-flex; align-items: center; justify-content: center;
                     }
-                    .qb-drawer-icon {
-                        width: 36px;
-                        height: 36px;
-                        border-radius: 10px;
-                        background: linear-gradient(135deg, #0d6efd, #4f8cff);
-                        color: #fff;
-                        display: flex;
-                        align-items: center;
-                        justify-content: center;
-                        font-size: 1rem;
-                        flex-shrink: 0;
+                    .qtd-close:hover { background: #e9edf3; color: ${DARK_TEXT}; }
+                    .qtd-body { flex: 1; overflow-y: auto; padding: 18px; }
+                    .qtd-label { display: block; margin-bottom: 6px; font-size: .66rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8; }
+                    .qtd-input {
+                        width: 100%; background: #f8fafc; border: 1.5px solid #e5e9f0; border-radius: 12px; padding: 10px 12px;
+                        font-size: .88rem; color: ${DARK_TEXT}; outline: 0; transition: border-color .2s ease, box-shadow .2s ease, background-color .2s ease;
                     }
-                    .qb-drawer-body {
-                        padding: 1.25rem;
-                        overflow-y: auto;
+                    .qtd-input:focus { border-color: ${BRAND_BLUE}; background: #fff; box-shadow: 0 0 0 3px ${BRAND_TINT}; }
+                    .qtd-foot { display: flex; gap: 10px; padding: 14px 18px; border-top: 1px solid #eef1f5; background: #fcfdfe; }
+                    .qtd-btn {
+                        flex: 1; height: 44px; border-radius: 12px; font-weight: 700; font-size: .85rem;
+                        display: inline-flex; align-items: center; justify-content: center; gap: 8px;
                     }
-                    @keyframes qbFadeIn {
-                        from { opacity: 0; }
-                        to { opacity: 1; }
-                    }
-                    @keyframes qbSlideIn {
-                        from { transform: translateX(100%); }
-                        to { transform: translateX(0); }
-                    }
+                    .qtd-btn.ghost { border: 1.5px solid #e5e9f0; background: #fff; color: ${DARK_TEXT}; }
+                    .qtd-btn.primary { border: 0; background: ${BRAND_NAVY}; color: #fff; box-shadow: 0 6px 14px rgba(16,24,40,.14); }
+                    .qtd-btn:disabled { opacity: .65; }
+                    @keyframes qtd-fade { from { opacity: 0; } to { opacity: 1; } }
+                    @keyframes qtd-slide { from { transform: translateX(100%); } to { transform: translateX(0); } }
                 `}
             </style>
 
-            <div className="qb-drawer-backdrop" onClick={onClose}></div>
-            <div className="qb-drawer shadow-lg">
-                <div className="qb-drawer-header">
+            <div className="qtd-backdrop" onClick={onClose}></div>
+            <div className="qtd">
+                <div className="qtd-head">
                     <div className="d-flex align-items-center gap-2">
-                        <div className="qb-drawer-icon">
-                            <i className="bi bi-box-seam-fill"></i>
-                        </div>
+                        <span className="qtd-icon"><i className="bi bi-box-seam-fill"></i></span>
                         <div>
-                            <h5 className="mb-0 fw-bold text-dark" style={{ fontSize: '1rem' }}>Add QuickBooks Item</h5>
-                            <small className="text-muted" style={{ fontSize: '0.75rem' }}>Create a new inventory item</small>
+                            <div className="fw-bold" style={{ color: DARK_TEXT, fontSize: '.95rem', lineHeight: 1.1 }}>Add QuickBooks item</div>
+                            <small className="text-muted" style={{ fontSize: '.72rem' }}>Create a new inventory item</small>
                         </div>
                     </div>
-                    <button type="button" className="btn-close" onClick={onClose} aria-label="Close"></button>
+                    <button type="button" className="qtd-close" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg"></i></button>
                 </div>
 
-                <form onSubmit={handleSubmit} className="qb-drawer-body">
-                    <div className="mb-3">
-                        <label className="form-label small fw-semibold text-secondary mb-1">
-                            Item Name <span className="text-danger">*</span>
-                        </label>
-                        <input
-                            type="text"
-                            className="form-control quote-input-custom"
-                            placeholder="e.g. Tempered Glass Panel"
-                            value={formData.name}
-                            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                            autoFocus
-                            required
-                        />
-                    </div>
-
-                    <div className="mb-3">
-                        <label className="form-label small fw-semibold text-secondary mb-1">Description</label>
-                        <textarea
-                            className="form-control quote-input-custom"
-                            rows="3"
-                            placeholder="Item details, specs, etc..."
-                            value={formData.description}
-                            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                        />
-                    </div>
-
-                    <div className="mb-4">
-                        <label className="form-label small fw-semibold text-secondary mb-1">Unit Price ($)</label>
-                        <div className="input-group">
-                            <span className="input-group-text quote-input-custom border-end-0 bg-white text-muted">$</span>
+                <form onSubmit={handleSubmit} className="d-flex flex-column flex-grow-1" style={{ minHeight: 0 }}>
+                    <div className="qtd-body">
+                        <div className="mb-3">
+                            <label className="qtd-label">Item name <span style={{ color: RED }}>*</span></label>
                             <input
-                                type="number"
-                                step="0.01"
-                                className="form-control quote-input-custom border-start-0 ps-0"
-                                placeholder="0.00"
-                                value={formData.unit_price}
-                                onChange={(e) => setFormData({ ...formData, unit_price: parseFloat(e.target.value) })}
+                                type="text" className="qtd-input" placeholder="e.g. Tempered Glass Panel"
+                                value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                                autoFocus required
+                            />
+                        </div>
+
+                        <div className="mb-3">
+                            <label className="qtd-label">Description</label>
+                            <textarea
+                                className="qtd-input" rows="3" placeholder="Item details, specs, etc."
+                                value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                            />
+                        </div>
+
+                        <div className="mb-2">
+                            <label className="qtd-label">Unit price ($)</label>
+                            <input
+                                type="number" step="0.01" className="qtd-input" placeholder="0.00"
+                                value={formData.unit_price} onChange={(e) => setFormData({ ...formData, unit_price: e.target.value })}
                             />
                         </div>
                     </div>
 
-                    <div className="d-flex gap-2 pt-3 border-top">
-                        <button type="button" className="btn btn-outline-secondary flex-grow-1 py-2 fw-semibold rounded-3" onClick={onClose}>
-                            Cancel
-                        </button>
-                        <button type="submit" className="btn btn-primary flex-grow-1 py-2 fw-semibold rounded-3 shadow-sm" disabled={submitting}>
-                            {submitting ? (
-                                <>
-                                    <span className="spinner-border spinner-border-sm me-2" role="status"></span>
-                                    Saving...
-                                </>
-                            ) : 'Save & Populate'}
+                    <div className="qtd-foot">
+                        <button type="button" className="qtd-btn ghost" onClick={onClose}>Cancel</button>
+                        <button type="submit" className="qtd-btn primary" disabled={submitting}>
+                            {submitting ? (<><span className="spinner-border spinner-border-sm"></span> Saving…</>) : 'Save & populate'}
                         </button>
                     </div>
                 </form>
@@ -273,6 +250,7 @@ const QuoteTab = ({ leadId }) => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [updatingStatus, setUpdatingStatus] = useState(null);
+    const [menuOpenId, setMenuOpenId] = useState(null);
 
     // QuickBooks & Drawer State
     const [qbItems, setQbItems] = useState([]);
@@ -287,17 +265,15 @@ const QuoteTab = ({ leadId }) => {
                 setQbItems(res.data.items || []);
             }
         } catch (err) {
-            console.error("QB Inventory fetch error", err);
+            console.error('QB Inventory fetch error', err);
         }
     };
 
-    const subtotal = useMemo(() => {
-        return items.reduce((sum, i) => sum + (parseFloat(i.qty || 0) * parseFloat(i.unit_price || 0)), 0);
-    }, [items]);
-
-    const total = useMemo(() => {
-        return subtotal + parseFloat(labour || 0);
-    }, [subtotal, labour]);
+    const subtotal = useMemo(
+        () => items.reduce((sum, i) => sum + parseFloat(i.qty || 0) * parseFloat(i.unit_price || 0), 0),
+        [items]
+    );
+    const total = useMemo(() => subtotal + parseFloat(labour || 0), [subtotal, labour]);
 
     const fetchQuoteData = async () => {
         if (!leadId) return;
@@ -305,7 +281,7 @@ const QuoteTab = ({ leadId }) => {
         try {
             const [historyRes, leadRes] = await Promise.all([
                 api.get(`/leads/${leadId}/quotes`),
-                api.get(`/leads/${leadId}`)
+                api.get(`/leads/${leadId}`),
             ]);
 
             setHistory(historyRes.data);
@@ -330,9 +306,21 @@ const QuoteTab = ({ leadId }) => {
     useEffect(() => {
         fetchQuoteData();
         fetchQBInventory();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [leadId]);
 
+    // Status menu: bahar click par band
+    useEffect(() => {
+        if (menuOpenId === null) return undefined;
+        const close = (e) => {
+            if (!e.target.closest('.qt-status-wrap')) setMenuOpenId(null);
+        };
+        document.addEventListener('mousedown', close);
+        return () => document.removeEventListener('mousedown', close);
+    }, [menuOpenId]);
+
     const handleStatusChange = async (id, newStatus) => {
+        setMenuOpenId(null);
         setUpdatingStatus(id);
         const toastId = toast.loading(`Updating to ${newStatus}...`);
         try {
@@ -340,14 +328,14 @@ const QuoteTab = ({ leadId }) => {
             toast.success(`Quote ${newStatus}`, { id: toastId });
             fetchQuoteData();
         } catch (err) {
-            toast.error("Failed to update status", { id: toastId });
+            toast.error('Failed to update status', { id: toastId });
         } finally {
             setUpdatingStatus(null);
         }
     };
 
     const handleSave = async () => {
-        if (items.length === 0) return notify.error("Please add at least one item");
+        if (items.length === 0) return notify.error('Please add at least one item');
         setSaving(true);
         try {
             const payload = {
@@ -355,37 +343,36 @@ const QuoteTab = ({ leadId }) => {
                 labour_total: labour,
                 subtotal,
                 total_amount: total,
-                status: 'draft'
+                status: 'draft',
             };
             await api.post(`/leads/${leadId}/quote`, payload);
-            notify.success("New Quote Version Created");
+            notify.success('New Quote Version Created');
             resetForm();
             fetchQuoteData();
         } catch (err) {
-            notify.error("Error saving quote");
+            notify.error('Error saving quote');
         } finally {
             setSaving(false);
         }
     };
 
     const handleViewPdf = async (id) => {
-        const toastId = toast.loading("Generating PDF...");
+        const toastId = toast.loading('Generating PDF...');
         try {
             const response = await api.get(`/quotes/${id}/pdf`, { responseType: 'blob' });
             const file = new Blob([response.data], { type: 'application/pdf' });
             const fileURL = URL.createObjectURL(file);
             window.open(fileURL);
-            toast.success("PDF Opened", { id: toastId });
+            toast.success('PDF Opened', { id: toastId });
             setTimeout(() => URL.revokeObjectURL(fileURL), 10000);
         } catch (err) {
-            toast.error("Could not generate PDF", { id: toastId });
+            toast.error('Could not generate PDF', { id: toastId });
         }
     };
 
+    // Immutable update (original me item object direct mutate hota tha)
     const updateItem = (idx, field, val) => {
-        const updated = [...items];
-        updated[idx][field] = val;
-        setItems(updated);
+        setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, [field]: val } : it)));
     };
 
     const resetForm = () => {
@@ -409,44 +396,41 @@ const QuoteTab = ({ leadId }) => {
         setShowDrawer(true);
     };
 
+    const handleSelectQbItem = (idx, selectedQbItem) => {
+        setItems((prev) =>
+            prev.map((it, i) => {
+                if (i !== idx) return it;
+                const next = { ...it, item_name: selectedQbItem.name };
+                if (!next.description) next.description = selectedQbItem.description || selectedQbItem.name;
+                if (selectedQbItem.unit_price) next.unit_price = selectedQbItem.unit_price;
+                return next;
+            })
+        );
+    };
+
     const handleCreatedQBItem = (newItem) => {
-        setQbItems(prev => [...prev, newItem]);
-        if (activeRowIndex !== null && items[activeRowIndex]) {
-            const updated = [...items];
-            updated[activeRowIndex].item_name = newItem.name;
-            updated[activeRowIndex].description = newItem.description || newItem.name;
-            updated[activeRowIndex].unit_price = newItem.unit_price || 0;
-            setItems(updated);
+        setQbItems((prev) => [...prev, newItem]);
+        if (activeRowIndex !== null) {
+            setItems((prev) =>
+                prev.map((it, i) =>
+                    i === activeRowIndex
+                        ? {
+                              ...it,
+                              item_name: newItem.name,
+                              description: newItem.description || newItem.name,
+                              unit_price: newItem.unit_price || 0,
+                          }
+                        : it
+                )
+            );
         }
     };
 
-    return (
-        <div className="row g-4">
-            <style>
-                {`
-                    .quote-input-custom {
-                        background-color: #f8fafc;
-                        border: 1px solid #e2e8f0;
-                        font-size: 0.9rem;
-                        transition: all 0.2s ease-in-out;
-                    }
-                    .quote-input-custom:focus {
-                        border-color: #0d6efd;
-                        background-color: #ffffff;
-                        box-shadow: 0 0 0 0.25rem rgba(13, 110, 253, 0.15);
-                    }
-                    .custom-dropdown-menu {
-                        scrollbar-width: thin;
-                    }
-                    .table-editor-container {
-                        overflow-x: visible !important;
-                    }
-                    .editor-card {
-                        border-radius: 16px;
-                    }
-                `}
-            </style>
+    const editingQuote = history.find((q) => q.id === quoteId);
+    const editStatus = statusMeta(status);
 
+    return (
+        <div className="qt-grid">
             {/* Side Drawer Modal for Adding QB Item */}
             <CreateQBItemDrawer
                 show={showDrawer}
@@ -455,263 +439,387 @@ const QuoteTab = ({ leadId }) => {
                 onSuccess={handleCreatedQBItem}
             />
 
-            {/* Editor Side */}
-            <div className="col-12 col-lg-8">
-                <div className="card border-0 shadow-sm p-3 p-sm-4 bg-white editor-card">
-                    <div className="d-flex flex-wrap justify-content-between align-items-center mb-4 pb-3 border-bottom gap-2">
+            {/* ---------------- Editor ---------------- */}
+            <div className="qt-card qt-editor">
+                <div className="qt-card-head">
+                    <div className="d-flex align-items-center gap-2 flex-wrap">
+                        <span className="qt-head-icon"><i className="bi bi-receipt"></i></span>
                         <div>
-                            <h6 className="text-uppercase fw-bold text-primary mb-1" style={{ letterSpacing: '0.6px', fontSize: '0.85rem' }}>Quote Editor</h6>
-                            <small className="text-muted">Create or modify pricing structure</small>
+                            <div className="qt-title">Quote editor</div>
+                            <div className="qt-sub">Create or modify pricing structure</div>
                         </div>
-                        <button
-                            onClick={() => setItems([...items, { item_name: '', description: '', qty: 1, unit_price: 0 }])}
-                            className="btn btn-sm btn-primary rounded-pill px-3 py-2 fw-semibold d-inline-flex align-items-center shadow-sm"
-                        >
-                            <i className="bi bi-plus-lg me-1 fs-6"></i> ADD ITEM
-                        </button>
+                        {quoteId && (
+                            <span className="qt-pill" style={{ color: editStatus.color, backgroundColor: editStatus.bg }}>
+                                Editing {editingQuote?.quote_number || `#${quoteId}`}
+                            </span>
+                        )}
                     </div>
+                    <button
+                        type="button"
+                        className="qt-btn primary"
+                        onClick={() => setItems([...items, { item_name: '', description: '', qty: 1, unit_price: 0 }])}
+                    >
+                        <i className="bi bi-plus-lg"></i> Add item
+                    </button>
+                </div>
 
-                    {/* Desktop View Table */}
-                    <div className="d-none d-md-block table-editor-container">
-                        <table className="table table-borderless align-middle mb-0">
-                            <thead>
-                                <tr className="border-bottom text-muted small text-uppercase">
-                                    <th style={{ width: '32%', paddingBottom: '12px' }}>QB ITEM</th>
-                                    <th style={{ width: '35%', paddingBottom: '12px' }}>DESCRIPTION</th>
-                                    <th className="text-center" style={{ width: '12%', paddingBottom: '12px' }}>QTY</th>
-                                    <th className="text-end" style={{ width: '15%', paddingBottom: '12px' }}>PRICE ($)</th>
-                                    <th style={{ width: '6%', paddingBottom: '12px' }}></th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {items.map((item, idx) => (
-                                    <tr key={idx} className="border-bottom-subtle">
-                                        <td className="py-2 px-1">
-                                            <QBItemSelector
-                                                value={item}
-                                                qbItems={qbItems}
-                                                onOpenCreateModal={(searchTerm) => handleOpenCreateModal(idx, searchTerm)}
-                                                onSelect={(selectedQbItem) => {
-                                                    const updated = [...items];
-                                                    updated[idx].item_name = selectedQbItem.name;
-                                                    if (!updated[idx].description) {
-                                                        updated[idx].description = selectedQbItem.description || selectedQbItem.name;
-                                                    }
-                                                    if (selectedQbItem.unit_price) {
-                                                        updated[idx].unit_price = selectedQbItem.unit_price;
-                                                    }
-                                                    setItems(updated);
-                                                }}
-                                            />
-                                        </td>
-                                        <td className="py-2 px-1">
-                                            <input
-                                                type="text"
-                                                className="form-control quote-input-custom py-2 px-3 rounded-3"
-                                                placeholder="Item description details..."
-                                                value={item.description}
-                                                onChange={(e) => updateItem(idx, 'description', e.target.value)}
-                                            />
-                                        </td>
-                                        <td className="py-2 px-1">
-                                            <input
-                                                type="number"
-                                                className="form-control quote-input-custom text-center py-2 rounded-3"
-                                                value={item.qty}
-                                                onChange={(e) => updateItem(idx, 'qty', e.target.value)}
-                                            />
-                                        </td>
-                                        <td className="py-2 px-1">
-                                            <input
-                                                type="number"
-                                                className="form-control quote-input-custom text-end py-2 rounded-3"
-                                                value={item.unit_price}
-                                                onChange={(e) => updateItem(idx, 'unit_price', e.target.value)}
-                                            />
-                                        </td>
-                                        <td className="text-end py-2 ps-1">
-                                            <button
-                                                onClick={() => setItems(items.filter((_, i) => i !== idx))}
-                                                className="btn btn-light text-danger btn-sm p-2 rounded-circle border-0 shadow-none"
-                                                title="Remove Item"
-                                            >
-                                                <i className="bi bi-trash fs-6"></i>
-                                            </button>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
+                {/* Items */}
+                {items.length > 0 && (
+                    <div className="qt-thead">
+                        <div>QB item</div><div>Description</div><div className="text-center">Qty</div>
+                        <div className="text-end">Price</div><div className="text-end">Line total</div><div></div>
                     </div>
+                )}
 
-                    {/* Mobile View Cards */}
-                    <div className="d-block d-md-none">
-                        {items.map((item, idx) => (
-                            <div key={idx} className="p-3 border rounded-3 mb-3 bg-light-subtle position-relative shadow-sm">
+                {items.map((item, idx) => {
+                    const line = parseFloat(item.qty || 0) * parseFloat(item.unit_price || 0);
+                    return (
+                        <div className="qt-item" key={idx}>
+                            <div className="qt-f qt-f-qb" data-label="QB item">
+                                <QBItemSelector
+                                    value={item}
+                                    qbItems={qbItems}
+                                    onOpenCreateModal={(searchTerm) => handleOpenCreateModal(idx, searchTerm)}
+                                    onSelect={(selected) => handleSelectQbItem(idx, selected)}
+                                />
+                            </div>
+                            <div className="qt-f qt-f-desc" data-label="Description">
+                                <input
+                                    type="text" className="qt-input" placeholder="Item description details"
+                                    value={item.description}
+                                    onChange={(e) => updateItem(idx, 'description', e.target.value)}
+                                />
+                            </div>
+                            <div className="qt-f qt-f-qty" data-label="Qty">
+                                <input
+                                    type="number" className="qt-input text-center"
+                                    value={item.qty} onChange={(e) => updateItem(idx, 'qty', e.target.value)}
+                                />
+                            </div>
+                            <div className="qt-f qt-f-price" data-label="Price ($)">
+                                <input
+                                    type="number" className="qt-input text-end"
+                                    value={item.unit_price} onChange={(e) => updateItem(idx, 'unit_price', e.target.value)}
+                                />
+                            </div>
+                            <div className="qt-f qt-f-line" data-label="Line total">
+                                <span className="qt-line">{money(line)}</span>
+                            </div>
+                            <div className="qt-f qt-f-del">
                                 <button
+                                    type="button" className="qt-del"
                                     onClick={() => setItems(items.filter((_, i) => i !== idx))}
-                                    className="btn btn-sm btn-light text-danger p-1 rounded-circle position-absolute top-0 end-0 mt-2 me-2"
+                                    title="Remove item"
                                 >
-                                    <i className="bi bi-trash fs-6"></i>
+                                    <i className="bi bi-trash3"></i>
                                 </button>
-
-                                <div className="mb-3 pe-4">
-                                    <label className="form-label small text-muted mb-1 fw-bold">Select QB Item</label>
-                                    <QBItemSelector
-                                        value={item}
-                                        qbItems={qbItems}
-                                        onOpenCreateModal={(searchTerm) => handleOpenCreateModal(idx, searchTerm)}
-                                        onSelect={(selectedQbItem) => {
-                                            const updated = [...items];
-                                            updated[idx].item_name = selectedQbItem.name;
-                                            if (!updated[idx].description) {
-                                                updated[idx].description = selectedQbItem.description || selectedQbItem.name;
-                                            }
-                                            if (selectedQbItem.unit_price) {
-                                                updated[idx].unit_price = selectedQbItem.unit_price;
-                                            }
-                                            setItems(updated);
-                                        }}
-                                    />
-                                </div>
-
-                                <div className="mb-3">
-                                    <label className="form-label small text-muted mb-1 fw-bold">Description</label>
-                                    <input
-                                        type="text"
-                                        className="form-control quote-input-custom"
-                                        placeholder="Description"
-                                        value={item.description}
-                                        onChange={(e) => updateItem(idx, 'description', e.target.value)}
-                                    />
-                                </div>
-
-                                <div className="row g-2">
-                                    <div className="col-6">
-                                        <label className="form-label small text-muted mb-1 fw-bold">Quantity</label>
-                                        <input
-                                            type="number"
-                                            className="form-control quote-input-custom text-center"
-                                            value={item.qty}
-                                            onChange={(e) => updateItem(idx, 'qty', e.target.value)}
-                                        />
-                                    </div>
-                                    <div className="col-6">
-                                        <label className="form-label small text-muted mb-1 fw-bold">Price ($)</label>
-                                        <input
-                                            type="number"
-                                            className="form-control quote-input-custom text-end"
-                                            value={item.unit_price}
-                                            onChange={(e) => updateItem(idx, 'unit_price', e.target.value)}
-                                        />
-                                    </div>
-                                </div>
                             </div>
-                        ))}
-                    </div>
-
-                    {/* Empty State */}
-                    {items.length === 0 && (
-                        <div className="text-center py-5 border rounded-3 bg-light my-2">
-                            <i className="bi bi-receipt text-muted fs-1 mb-2 d-block opacity-50"></i>
-                            <span className="text-muted small">No items added to this quote yet.</span>
                         </div>
-                    )}
+                    );
+                })}
 
-                    {/* Summary Action Footer */}
-                    <div className="row mt-4 pt-3 border-top">
-                        <div className="col-12 col-md-7 col-lg-6 ms-auto">
-                            <div className="d-flex justify-content-between align-items-center mb-3">
-                                <span className="fw-semibold text-secondary">TOTAL</span>
-                                <span className="fw-bold text-primary fs-3">${total.toLocaleString()}</span>
+                {/* Empty state */}
+                {items.length === 0 && (
+                    <div className="qt-empty">
+                        <span className="qt-empty-icon"><i className="bi bi-receipt"></i></span>
+                        <div className="fw-semibold" style={{ fontSize: '.9rem', color: '#64748b' }}>No items yet</div>
+                        <small style={{ color: '#94a3b8' }}>Add an item to start building this quote</small>
+                    </div>
+                )}
+
+                {/* Summary */}
+                <div className="qt-summary">
+                    <div className="qt-sum-box">
+                        <div className="qt-sum-row">
+                            <span>Subtotal</span>
+                            <b>{money(subtotal)}</b>
+                        </div>
+                        <div className="qt-sum-row">
+                            <span>Labour / install</span>
+                            <div className="qt-labour">
+                                <i>$</i>
+                                <input type="number" value={labour} onChange={(e) => setLabour(e.target.value)} />
                             </div>
-                            <div className="d-flex gap-2">
-                                <button className="btn btn-outline-secondary flex-grow-1 rounded-3 py-2 fw-semibold" onClick={resetForm}>
-                                    CLEAR
-                                </button>
-                                <button
-                                    className="btn btn-primary flex-grow-1 rounded-3 py-2 fw-semibold shadow-sm"
-                                    onClick={handleSave}
-                                    disabled={saving}
-                                >
-                                    {saving ? 'SAVING...' : 'SAVE QUOTE'}
-                                </button>
-                            </div>
+                        </div>
+                        <div className="qt-sum-total">
+                            <span>Total</span>
+                            <b>{money(total)}</b>
+                        </div>
+                        <div className="qt-sum-actions">
+                            <button type="button" className="qt-btn ghost" onClick={resetForm}>Clear</button>
+                            <button type="button" className="qt-btn primary" onClick={handleSave} disabled={saving}>
+                                {saving ? (<><span className="spinner-border spinner-border-sm"></span> Saving…</>) : (<><i className="bi bi-cloud-check"></i> Save quote</>)}
+                            </button>
                         </div>
                     </div>
                 </div>
             </div>
 
-            {/* History Sidebar */}
-            <div className="col-12 col-lg-4">
+            {/* ---------------- History ---------------- */}
+            <div className="qt-side">
                 <StatusHandler loading={loading} error={error} data={history} loadingText="Loading Quote History...">
-                    <div className="card border-0 rounded-4 p-3 p-sm-4 bg-white shadow-sm h-100">
-                        <h6 className="text-muted mb-3 small fw-bold text-uppercase" style={{ letterSpacing: '0.6px' }}>Quote History</h6>
+                    <div className="qt-card">
+                        <div className="qt-card-head" style={{ marginBottom: 12 }}>
+                            <div className="d-flex align-items-center gap-2">
+                                <span className="qt-head-icon"><i className="bi bi-clock-history"></i></span>
+                                <div className="qt-title">Quote history</div>
+                            </div>
+                            <span className="qt-chip">{history.length} {history.length === 1 ? 'version' : 'versions'}</span>
+                        </div>
 
-                        <div className="overflow-auto" style={{ maxHeight: '600px', paddingRight: '2px' }}>
-                            {history.length > 0 ? history.map((q, index) => (
-                                <div key={q.id} className={`p-3 border rounded-3 mb-3 bg-white ${q.status === 'rejected' ? 'opacity-75 bg-light' : 'border-light-subtle shadow-sm'}`}>
-                                    <div className="d-flex justify-content-between mb-2 align-items-center">
-                                        <span className="fw-bold small text-truncate" style={{ maxWidth: '120px' }}>
-                                            {q.quote_number || `Quote #${q.id}`}
-                                        </span>
+                        <div className="qt-hist-list">
+                            {history.length > 0 ? history.map((q, index) => {
+                                const sm = statusMeta(q.status);
+                                const isLatest = index === 0;
+                                return (
+                                    <div key={q.id} className={`qt-hist ${q.status === 'rejected' ? 'rejected' : ''} ${q.id === quoteId ? 'editing' : ''}`}>
+                                        <div className="d-flex justify-content-between align-items-center gap-2">
+                                            <span className="qt-hist-no text-truncate">{q.quote_number || `Quote #${q.id}`}</span>
 
-                                        <div className="dropdown">
-                                            <button
-                                                className={`btn btn-sm ${index === 0 ? 'dropdown-toggle' : ''} rounded-pill px-2 py-1 border-0 ${
-                                                    q.status === 'approved' ? 'bg-success text-white' :
-                                                    q.status === 'sent' ? 'bg-info text-white' :
-                                                    q.status === 'rejected' ? 'bg-danger text-white' : 'bg-warning text-dark'
-                                                }`}
-                                                type="button"
-                                                data-bs-toggle={index === 0 ? "dropdown" : ""}
-                                                disabled={updatingStatus === q.id || index !== 0}
-                                                style={{ fontSize: '11px', fontWeight: '600', cursor: index === 0 ? 'pointer' : 'default' }}
-                                            >
-                                                {updatingStatus === q.id ? '...' : q.status.toUpperCase()}
-                                            </button>
-
-                                            {index === 0 && (
-                                                <ul className="dropdown-menu dropdown-menu-end shadow border-0 small">
-                                                    <li><button className="dropdown-item small" onClick={() => handleStatusChange(q.id, 'draft')}>Mark as Draft</button></li>
-                                                    <li><button className="dropdown-item small" onClick={() => handleStatusChange(q.id, 'sent')}>Mark as Sent</button></li>
-                                                    <li><button className="dropdown-item small text-success fw-bold" onClick={() => handleStatusChange(q.id, 'approved')}>Mark as Approved</button></li>
-                                                    <li><hr className="dropdown-divider" /></li>
-                                                    <li><button className="dropdown-item small text-danger" onClick={() => handleStatusChange(q.id, 'rejected')}>Reject Quote</button></li>
-                                                </ul>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    <div className="d-flex justify-content-between align-items-center my-2">
-                                        <span className="fw-bold text-primary fs-5">${parseFloat(q.total_amount).toLocaleString()}</span>
-                                        <div className="btn-group shadow-sm bg-light rounded-2 border">
-                                            <button onClick={() => handleViewPdf(q.id)} className="btn btn-sm btn-link text-danger p-1 px-2 border-0" title="View PDF">
-                                                <i className="bi bi-file-pdf fs-6"></i>
-                                            </button>
-                                            {index === 0 && q.status !== 'rejected' && (
-                                                <button onClick={() => loadQuoteIntoEditor(q)} className="btn btn-sm btn-link text-primary p-1 px-2 border-0" title="Edit Quote">
-                                                    <i className="bi bi-pencil-square fs-6"></i>
+                                            <div className="qt-status-wrap">
+                                                <button
+                                                    type="button"
+                                                    className={`qt-status ${isLatest ? 'clickable' : ''}`}
+                                                    style={{ color: sm.color, backgroundColor: sm.bg }}
+                                                    disabled={updatingStatus === q.id || !isLatest}
+                                                    onClick={() => setMenuOpenId(menuOpenId === q.id ? null : q.id)}
+                                                >
+                                                    {updatingStatus === q.id ? '…' : sm.label}
+                                                    {isLatest && <i className="bi bi-chevron-down"></i>}
                                                 </button>
-                                            )}
-                                        </div>
-                                    </div>
 
-                                    <div className="d-flex justify-content-between align-items-center pt-2 border-top mt-2" style={{ fontSize: '11px' }}>
-                                        <span className="text-muted">{new Date(q.created_at).toLocaleDateString()}</span>
-                                        <div className="d-flex gap-2 align-items-center">
-                                            {q.status === 'approved' && <i className="bi bi-patch-check-fill text-success fs-6"></i>}
-                                            {index === 0 && <span className="badge bg-primary-subtle text-primary border border-primary-subtle px-2" style={{ fontSize: '9px' }}>LATEST</span>}
+                                                {isLatest && menuOpenId === q.id && (
+                                                    <div className="qt-status-menu">
+                                                        <button type="button" onClick={() => handleStatusChange(q.id, 'draft')}>Mark as draft</button>
+                                                        <button type="button" onClick={() => handleStatusChange(q.id, 'sent')}>Mark as sent</button>
+                                                        <button type="button" className="ok" onClick={() => handleStatusChange(q.id, 'approved')}>Mark as approved</button>
+                                                        <div className="qt-menu-sep" />
+                                                        <button type="button" className="bad" onClick={() => handleStatusChange(q.id, 'rejected')}>Reject quote</button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="d-flex justify-content-between align-items-center mt-2">
+                                            <span className="qt-hist-amt">{money(q.total_amount)}</span>
+                                            <div className="qt-hist-actions">
+                                                <button type="button" onClick={() => handleViewPdf(q.id)} title="View PDF" className="pdf">
+                                                    <i className="bi bi-file-earmark-pdf"></i>
+                                                </button>
+                                                {isLatest && q.status !== 'rejected' && (
+                                                    <button type="button" onClick={() => loadQuoteIntoEditor(q)} title="Edit quote" className="edit">
+                                                        <i className="bi bi-pencil-square"></i>
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="qt-hist-foot">
+                                            <span>{new Date(q.created_at).toLocaleDateString()}</span>
+                                            <span className="d-flex align-items-center gap-2">
+                                                {q.status === 'approved' && <i className="bi bi-patch-check-fill" style={{ color: '#15803d' }}></i>}
+                                                {isLatest && <span className="qt-latest">Latest</span>}
+                                            </span>
                                         </div>
                                     </div>
+                                );
+                            }) : (
+                                <div className="qt-empty small">
+                                    <span className="qt-empty-icon"><i className="bi bi-clock-history"></i></span>
+                                    <small style={{ color: '#94a3b8' }}>No history found</small>
                                 </div>
-                            )) : (
-                                <div className="text-center py-5 text-muted small">No history found</div>
                             )}
                         </div>
                     </div>
                 </StatusHandler>
             </div>
+
+            <style>{`
+                .qt-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; align-items: start; }
+                .qt-side { min-width: 0; }
+                .qt-card {
+                    background: #fff; border: 1px solid #eef1f5; border-radius: 18px; padding: 16px 18px; min-width: 0;
+                    box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05);
+                }
+                .qt-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+                .qt-head-icon {
+                    width: 36px; height: 36px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center;
+                    background: ${BRAND_TINT}; color: ${BRAND_BLUE}; font-size: 1.05rem; flex-shrink: 0;
+                }
+                .qt-title { font-weight: 700; font-size: .95rem; color: ${DARK_TEXT}; line-height: 1.1; }
+                .qt-sub { font-size: .72rem; color: #94a3b8; margin-top: 2px; }
+                .qt-chip { padding: 3px 11px; border-radius: 999px; background: ${BRAND_TINT}; color: ${BRAND_NAVY}; font-size: .66rem; font-weight: 700; }
+                .qt-pill { padding: 3px 11px; border-radius: 999px; font-size: .66rem; font-weight: 700; }
+
+                .qt-btn {
+                    display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 18px;
+                    border-radius: 12px; font-weight: 700; font-size: .8rem; white-space: nowrap; transition: transform .1s ease, filter .15s ease;
+                }
+                .qt-btn.primary { border: 0; background: ${BRAND_NAVY}; color: #fff; box-shadow: 0 6px 14px rgba(16,24,40,.14); }
+                .qt-btn.primary:hover:not(:disabled) { filter: brightness(1.1); }
+                .qt-btn.ghost { border: 1.5px solid #e5e9f0; background: #fff; color: ${DARK_TEXT}; }
+                .qt-btn.ghost:hover { background: #f6f8fb; }
+                .qt-btn:active { transform: scale(.98); }
+                .qt-btn:disabled { opacity: .65; }
+
+                /* ===== Items ===== */
+                .qt-thead, .qt-item {
+                    display: grid; align-items: center; column-gap: 10px;
+                    grid-template-columns: minmax(160px, 1.3fr) minmax(150px, 1.6fr) 80px 110px 110px 36px;
+                }
+                .qt-thead {
+                    padding: 9px 10px; background: #fcfdfe; border: 1px solid #eef1f5; border-radius: 12px;
+                    font-size: .62rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8;
+                }
+                .qt-item { padding: 8px 10px; border-bottom: 1px solid #f1f4f8; }
+                .qt-item:last-of-type { border-bottom: 0; }
+                .qt-f { min-width: 0; }
+                .qt-input, .qt-input-wrap {
+                    width: 100%; background: #f8fafc; border: 1.5px solid #e5e9f0; border-radius: 12px; color: ${DARK_TEXT};
+                    font-size: .84rem; outline: 0; transition: border-color .2s ease, box-shadow .2s ease, background-color .2s ease;
+                }
+                .qt-input { padding: 9px 12px; height: 40px; }
+                .qt-input:focus, .qt-input-wrap:focus-within { border-color: ${BRAND_BLUE}; background: #fff; box-shadow: 0 0 0 3px ${BRAND_TINT}; }
+                .qt-input-wrap { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; color: #94a3b8; }
+                .qt-input-wrap input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: .84rem; color: ${DARK_TEXT}; }
+                .qt-line { display: block; text-align: right; font-weight: 700; font-size: .86rem; color: ${DARK_TEXT}; }
+                .qt-del {
+                    width: 34px; height: 34px; border: 0; border-radius: 10px; background: transparent; color: #b0b9c6;
+                    display: inline-flex; align-items: center; justify-content: center; transition: background-color .15s ease, color .15s ease;
+                }
+                .qt-del:hover { background: #fde8e6; color: ${RED}; }
+
+                /* QB selector dropdown */
+                .qt-selector { position: relative; }
+                .qt-menu {
+                    position: absolute; left: 0; top: calc(100% + 6px); width: 100%; min-width: 240px; max-height: 260px; overflow-y: auto; z-index: 50;
+                    background: #fff; border: 1px solid #eef1f5; border-radius: 14px; padding: 6px; box-shadow: 0 14px 34px rgba(16,24,40,.18);
+                }
+                .qt-menu-create {
+                    width: 100%; display: flex; align-items: center; gap: 8px; border: 0; padding: 9px 12px; border-radius: 10px; margin-bottom: 4px;
+                    background: ${BRAND_TINT}; color: ${BRAND_NAVY}; font-size: .8rem; font-weight: 700; text-align: left;
+                }
+                .qt-menu-create:hover { filter: brightness(.96); }
+                .qt-menu-item {
+                    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 0; background: transparent;
+                    padding: 8px 12px; border-radius: 10px; text-align: left; transition: background-color .15s ease;
+                }
+                .qt-menu-item:hover { background: #f6f8fb; }
+                .qt-menu-name { font-size: .82rem; font-weight: 600; color: ${DARK_TEXT}; min-width: 0; }
+                .qt-menu-price { font-size: .72rem; font-weight: 700; color: #64748b; flex-shrink: 0; }
+                .qt-menu-empty { padding: 14px; text-align: center; font-size: .78rem; color: #94a3b8; }
+
+                /* ===== Empty ===== */
+                .qt-empty {
+                    display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; padding: 30px 16px;
+                    border: 1.5px dashed #e5e9f0; border-radius: 16px; background: #fcfdfe;
+                }
+                .qt-empty.small { border: 0; background: transparent; padding: 24px 10px; }
+                .qt-empty-icon {
+                    width: 52px; height: 52px; border-radius: 50%; background: #f1f5f9; color: #94a3b8; font-size: 1.3rem; margin-bottom: 4px;
+                    display: inline-flex; align-items: center; justify-content: center;
+                }
+
+                /* ===== Summary ===== */
+                .qt-summary { display: flex; justify-content: flex-end; margin-top: 16px; padding-top: 16px; border-top: 1px solid #eef1f5; }
+                .qt-sum-box { width: 100%; max-width: 380px; }
+                .qt-sum-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; font-size: .84rem; color: #64748b; }
+                .qt-sum-row b { color: ${DARK_TEXT}; }
+                .qt-labour {
+                    display: inline-flex; align-items: center; gap: 4px; width: 130px; height: 36px; padding: 0 10px; background: #f8fafc;
+                    border: 1.5px solid #e5e9f0; border-radius: 10px; transition: border-color .2s ease, box-shadow .2s ease;
+                }
+                .qt-labour:focus-within { border-color: ${BRAND_BLUE}; box-shadow: 0 0 0 3px ${BRAND_TINT}; background: #fff; }
+                .qt-labour i { font-style: normal; color: #94a3b8; font-size: .8rem; }
+                .qt-labour input { width: 100%; border: 0; outline: 0; background: transparent; text-align: right; font-size: .84rem; font-weight: 600; color: ${DARK_TEXT}; }
+                .qt-sum-total {
+                    display: flex; align-items: center; justify-content: space-between; margin: 10px 0 14px; padding: 12px 14px;
+                    background: ${BRAND_TINT}; border-radius: 14px;
+                }
+                .qt-sum-total span { font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: ${BRAND_NAVY}; }
+                .qt-sum-total b { font-size: 1.45rem; font-weight: 700; color: ${BRAND_NAVY}; }
+                .qt-sum-actions { display: flex; gap: 10px; }
+                .qt-sum-actions .qt-btn { flex: 1; height: 44px; }
+
+                /* ===== History ===== */
+                .qt-hist-list { display: flex; flex-direction: column; gap: 10px; max-height: 600px; overflow-y: auto; padding-right: 2px; }
+                .qt-hist-list::-webkit-scrollbar { width: 5px; }
+                .qt-hist-list::-webkit-scrollbar-thumb { background: #cbd5e0; border-radius: 10px; }
+                .qt-hist { padding: 12px 14px; background: #fff; border: 1px solid #eef1f5; border-radius: 16px; box-shadow: 0 1px 2px rgba(16,24,40,.04); transition: border-color .15s ease; }
+                .qt-hist.editing { border-color: ${BRAND_NAVY}; box-shadow: 0 0 0 3px ${BRAND_TINT}; }
+                .qt-hist.rejected { opacity: .7; background: #fafbfc; }
+                .qt-hist-no { font-size: .8rem; font-weight: 700; color: ${DARK_TEXT}; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+                .qt-hist-amt { font-size: 1.15rem; font-weight: 700; color: ${BRAND_NAVY}; }
+                .qt-hist-actions { display: flex; gap: 4px; }
+                .qt-hist-actions button {
+                    width: 32px; height: 32px; border: 0; border-radius: 10px; background: #f1f3f5; color: #64748b; font-size: .95rem;
+                    display: inline-flex; align-items: center; justify-content: center; transition: background-color .15s ease, color .15s ease;
+                }
+                .qt-hist-actions .pdf:hover { background: #fde8e6; color: ${RED}; }
+                .qt-hist-actions .edit:hover { background: ${BRAND_TINT}; color: ${BRAND_NAVY}; }
+                .qt-hist-foot {
+                    display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding-top: 8px;
+                    border-top: 1px dashed #e5e9f0; font-size: .7rem; color: #94a3b8;
+                }
+                .qt-latest { padding: 2px 9px; border-radius: 999px; background: ${BRAND_TINT}; color: ${BRAND_NAVY}; font-size: .58rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+
+                .qt-status-wrap { position: relative; }
+                .qt-status {
+                    display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 3px 11px; border-radius: 999px;
+                    font-size: .64rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; cursor: default;
+                }
+                .qt-status.clickable { cursor: pointer; }
+                .qt-status:disabled { opacity: 1; }
+                .qt-status i { font-size: .55rem; }
+                .qt-status-menu {
+                    position: absolute; right: 0; top: calc(100% + 6px); min-width: 170px; padding: 6px; z-index: 40;
+                    background: #fff; border: 1px solid #eef1f5; border-radius: 14px; box-shadow: 0 12px 28px rgba(16,24,40,.16);
+                }
+                .qt-status-menu button {
+                    width: 100%; border: 0; background: transparent; padding: 8px 12px; border-radius: 10px; text-align: left;
+                    font-size: .78rem; font-weight: 500; color: ${DARK_TEXT};
+                }
+                .qt-status-menu button:hover { background: #f6f8fb; }
+                .qt-status-menu .ok { color: #15803d; font-weight: 700; }
+                .qt-status-menu .bad { color: ${RED}; }
+                .qt-menu-sep { height: 1px; background: #eef1f5; margin: 4px 6px; }
+
+                /* ===== Tablet ===== */
+                @media (max-width: 1199.98px) {
+                    .qt-grid { grid-template-columns: 1fr; }
+                    .qt-hist-list { max-height: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+                }
+
+                /* ===== Mobile: har item ek card ===== */
+                @media (max-width: 767.98px) {
+                    .qt-card { padding: 14px; border-radius: 16px; }
+                    .qt-card-head .qt-btn { width: 100%; }
+                    .qt-thead { display: none; }
+                    .qt-item {
+                        grid-template-columns: 1fr 1fr; row-gap: 10px; column-gap: 10px; padding: 12px; margin-bottom: 10px;
+                        background: #fcfdfe; border: 1px solid #eef1f5; border-radius: 14px;
+                        grid-template-areas:
+                            "qb    qb"
+                            "desc  desc"
+                            "qty   price"
+                            "line  del";
+                    }
+                    .qt-item:last-of-type { border-bottom: 1px solid #eef1f5; }
+                    .qt-f-qb { grid-area: qb; }
+                    .qt-f-desc { grid-area: desc; }
+                    .qt-f-qty { grid-area: qty; }
+                    .qt-f-price { grid-area: price; }
+                    .qt-f-line { grid-area: line; }
+                    .qt-f-del { grid-area: del; justify-self: end; }
+                    .qt-f[data-label]::before {
+                        content: attr(data-label); display: block; margin-bottom: 4px; font-size: .6rem; font-weight: 700;
+                        letter-spacing: .07em; text-transform: uppercase; color: #94a3b8;
+                    }
+                    .qt-f-line .qt-line { text-align: left; font-size: 1rem; }
+                    .qt-sum-box { max-width: none; }
+                    .qt-hist-list { grid-template-columns: 1fr; }
+                }
+            `}</style>
         </div>
     );
 };

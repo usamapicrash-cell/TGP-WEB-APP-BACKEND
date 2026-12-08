@@ -3,6 +3,7 @@ import api from '../../../../api/axios';
 import { toast } from 'react-hot-toast';
 import Lightbox from "yet-another-react-lightbox";
 import "yet-another-react-lightbox/styles.css";
+import { TabStyles, SectionCard, Pill, NAVY } from '../../../../components/TabKit';
 
 const MediaTab = ({ lead, onRefresh }) => {
     const [uploading, setUploading] = useState(false);
@@ -12,19 +13,12 @@ const MediaTab = ({ lead, onRefresh }) => {
     const [openLightbox, setOpenLightbox] = useState(false);
     const [lightboxIndex, setLightboxIndex] = useState(0);
     const [lightboxSlides, setLightboxSlides] = useState([]);
-    const [openDropdown, setOpenDropdown] = useState(null);
-    
+
     const fileInputRef = useRef(null);
     const [activeSectionType, setActiveSectionType] = useState(null);
 
     const gjob = lead?.gjob;
     const STORAGE_BASE = import.meta.env.VITE_STORAGE_URL;
-
-    useEffect(() => {
-        const handleClickOutside = () => setOpenDropdown(null);
-        document.addEventListener('click', handleClickOutside);
-        return () => document.removeEventListener('click', handleClickOutside);
-    }, []);
 
     const loadMedia = async () => {
         if (!gjob?.id) {
@@ -34,15 +28,15 @@ const MediaTab = ({ lead, onRefresh }) => {
         try {
             const response = await api.get(`/jobs/${gjob.id}/media`);
             setMediaItems(response.data);
-        } catch (err) { 
-            console.error("Fetch error:", err); 
+        } catch (err) {
+            console.error("Fetch error:", err);
         }
     };
 
     useEffect(() => {
         setMediaItems([]);
-        setOpenDropdown(null);
         loadMedia();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [lead?.id, gjob?.id]);
 
     const handleUploadClick = (type) => {
@@ -101,7 +95,7 @@ const MediaTab = ({ lead, onRefresh }) => {
     const handleDownloadMedia = async (e, mediaId, filePath) => {
         e.preventDefault();
         e.stopPropagation();
-        
+
         if (!gjob?.id || !mediaId) return;
 
         const toastId = toast.loading("Downloading file...");
@@ -133,6 +127,8 @@ const MediaTab = ({ lead, onRefresh }) => {
         }
     };
 
+    const isPDF = (path) => path?.toLowerCase().endsWith('.pdf');
+
     const handleOpenLightbox = (items, currentPath) => {
         const imageSlides = items
             .filter(item => !isPDF(item.file_path))
@@ -144,162 +140,146 @@ const MediaTab = ({ lead, onRefresh }) => {
         setOpenLightbox(true);
     };
 
-    const isPDF = (path) => path?.toLowerCase().endsWith('.pdf');
-
     const sections = [
-        { title: "Before Work", type: "before", description: "Initial site condition", items: mediaItems.filter(m => m.work_stage === 'before') },
-        { title: "During Work", type: "during", description: "Progress updates", items: mediaItems.filter(m => m.work_stage === 'during') }
+        { title: "Before Work", type: "before", icon: "bi-camera", description: "Initial site condition", items: mediaItems.filter(m => m.work_stage === 'before') },
+        { title: "During Work", type: "during", icon: "bi-tools", description: "Progress updates", items: mediaItems.filter(m => m.work_stage === 'during') }
     ];
 
+    const noJob = !gjob?.id;
+
     return (
-        <div className="card border-0 shadow-sm p-3 p-sm-4 mb-4 animate__animated animate__fadeIn">
-            <input 
-                type="file" 
-                ref={fileInputRef} 
-                onChange={handleFileChange} 
-                className="d-none" 
-                accept="image/*,.pdf" 
+        <div className="d-flex flex-column gap-3 animate__animated animate__fadeIn">
+            <TabStyles />
+            <style>{`
+                .md-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+                .md-upload, .md-item { height: 150px; border-radius: 14px; }
+                .md-upload {
+                    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+                    border: 2px dashed #d5dce8; background: #f8fafc; color: #64748b; cursor: pointer; transition: all .15s ease;
+                }
+                .md-upload:hover:not(.disabled) { border-color: ${NAVY}; background: rgba(43,58,103,.05); color: ${NAVY}; }
+                .md-upload.disabled { opacity: .55; cursor: not-allowed; }
+                .md-upload i { font-size: 1.7rem; }
+                .md-upload span { font-size: .75rem; font-weight: 600; }
+                .md-item { position: relative; overflow: hidden; background: #f1f4f9; border: 1px solid #e8ecf3; }
+                .md-item img { width: 100%; height: 100%; object-fit: cover; display: block; cursor: zoom-in; transition: transform .25s ease; }
+                .md-item:hover img { transform: scale(1.04); }
+                .md-pdf { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-decoration: none; color: #334155; }
+                .md-pdf i { font-size: 2.4rem; color: #dc3545; }
+                .md-pdf span { font-size: .75rem; font-weight: 600; }
+                .md-overlay {
+                    position: absolute; inset: auto 0 0 0; padding: 22px 8px 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+                    background: linear-gradient(to top, rgba(15,23,42,.72), rgba(15,23,42,0));
+                    opacity: 0; transition: opacity .15s ease;
+                }
+                .md-item:hover .md-overlay { opacity: 1; }
+                @media (hover: none) { .md-overlay { opacity: 1; } }
+                .md-name { color: #fff; font-size: .66rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+                .md-actions { display: flex; gap: 5px; flex-shrink: 0; }
+                .md-act {
+                    width: 28px; height: 28px; border-radius: 8px; border: 0; background: rgba(255,255,255,.92); color: #334155;
+                    display: inline-flex; align-items: center; justify-content: center; font-size: .8rem; text-decoration: none; cursor: pointer;
+                }
+                .md-act:hover { background: #fff; color: ${NAVY}; }
+                .md-act.danger:hover { color: #d52b1e; }
+                .md-busy { position: absolute; inset: 0; background: rgba(255,255,255,.75); display: flex; align-items: center; justify-content: center; z-index: 3; }
+            `}</style>
+
+            <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileChange}
+                className="d-none"
+                accept="image/*,.pdf"
             />
 
-            {sections.map((section, index) => (
-                <div key={index} className="mb-4 mb-sm-5">
-                    <div className="mb-3">
-                        <h6 className="fw-bold mb-1 fs-6">{section.title}</h6>
-                        <p className="text-muted small mb-0">{section.description}</p>
-                    </div>
+            {noJob && (
+                <div className="tk-card px-3 py-3 d-flex align-items-center gap-3" style={{ borderColor: '#ffe3a3', background: '#fffaf0' }}>
+                    <i className="bi bi-info-circle-fill" style={{ color: '#b7791f' }}></i>
+                    <span style={{ fontSize: '.85rem', color: '#7a5a12' }}>
+                        Media can be attached once this lead is converted to a job.
+                    </span>
+                </div>
+            )}
 
-                    <div className="media-grid">
+            {sections.map((section) => (
+                <SectionCard
+                    key={section.type}
+                    icon={section.icon}
+                    title={section.title}
+                    subtitle={section.description}
+                    action={<Pill tone="primary">{section.items.length} {section.items.length === 1 ? 'file' : 'files'}</Pill>}
+                >
+                    <div className="md-grid">
                         {/* Upload Tile */}
-                        <div 
-                            className="add-photo d-flex flex-column align-items-center justify-content-center border border-2 border-dashed cursor-pointer transition-all rounded-3"
-                            onClick={() => !uploading && handleUploadClick(section.type)}
-                            style={{ 
-                                cursor: uploading ? 'not-allowed' : 'pointer', 
-                                backgroundColor: '#f9fafb', 
-                                borderColor: '#d1d5db' 
-                            }}
+                        <div
+                            className={`md-upload ${(uploading || noJob) ? 'disabled' : ''}`}
+                            onClick={() => !uploading && !noJob && handleUploadClick(section.type)}
                         >
                             {uploading && activeSectionType === section.type ? (
-                                <div className="spinner-border text-primary" style={{ width: '1.5rem', height: '1.5rem' }}></div>
+                                <div className="spinner-border" style={{ width: '1.5rem', height: '1.5rem', color: NAVY }}></div>
                             ) : (
                                 <>
-                                    <i className="bi bi-cloud-arrow-up fs-2 text-primary mb-1"></i>
-                                    <span className="fw-medium text-secondary" style={{ fontSize: '12px' }}>Upload Media</span>
+                                    <i className="bi bi-cloud-arrow-up"></i>
+                                    <span>Upload Media</span>
                                 </>
                             )}
                         </div>
 
-                        {/* Media Items Tile */}
+                        {/* Media Items */}
                         {section.items.map((item) => {
                             const fileUrl = `${STORAGE_BASE}/${item.file_path}`;
                             const isFilePdf = isPDF(item.file_path);
                             const isDeletingThis = deletingId === item.id;
                             const isDownloadingThis = downloadingId === item.id;
-                            const isMenuOpen = openDropdown === item.id;
+                            const fileName = item.file_path?.split('/').pop();
 
                             return (
-                                <div 
-                                    key={item.id} 
-                                    className="media-item-card bg-light border position-relative shadow-sm rounded-3"
-                                >
+                                <div key={item.id} className="md-item">
                                     {(isDeletingThis || isDownloadingThis) && (
-                                        <div className="position-absolute top-0 start-0 w-100 h-100 bg-white bg-opacity-75 d-flex align-items-center justify-content-center z-3 rounded-3">
-                                            <div className={`spinner-border ${isDeletingThis ? 'text-danger' : 'text-primary'}`} style={{ width: '1.5rem', height: '1.5rem' }}></div>
+                                        <div className="md-busy">
+                                            <div className={`spinner-border ${isDeletingThis ? 'text-danger' : ''}`} style={{ width: '1.5rem', height: '1.5rem', color: isDeletingThis ? undefined : NAVY }}></div>
                                         </div>
                                     )}
 
-                                    {/* Content Container */}
-                                    <div className="w-100 h-100 rounded-3 overflow-hidden">
-                                        {isFilePdf ? (
-                                            <a 
-                                                href={fileUrl} 
-                                                target="_blank" 
-                                                rel="noreferrer" 
-                                                className="text-decoration-none text-center w-100 h-100 d-flex flex-column align-items-center justify-content-center p-3"
-                                            >
-                                                <i className="bi bi-file-earmark-pdf-fill text-danger mb-2" style={{ fontSize: '2.5rem' }}></i>
-                                                <div className="text-truncate w-100 px-2 text-dark" style={{ fontSize: '12px', fontWeight: '500' }}>
-                                                    PDF Document
-                                                </div>
-                                            </a>
-                                        ) : (
-                                            <img 
-                                                src={fileUrl} 
-                                                className="w-100 h-100 object-fit-contain" 
-                                                alt="Work media" 
-                                                onClick={() => handleOpenLightbox(section.items, item.file_path)}
-                                                style={{ cursor: 'zoom-in' }} 
-                                            />
-                                        )}
-                                    </div>
+                                    {isFilePdf ? (
+                                        <a href={fileUrl} target="_blank" rel="noreferrer" className="md-pdf">
+                                            <i className="bi bi-file-earmark-pdf-fill"></i>
+                                            <span>PDF Document</span>
+                                        </a>
+                                    ) : (
+                                        <img
+                                            src={fileUrl}
+                                            alt="Work media"
+                                            onClick={() => handleOpenLightbox(section.items, item.file_path)}
+                                        />
+                                    )}
 
-                                    {/* Action Dropdown Menu */}
-                                    <div className="position-absolute top-0 end-0 m-2" style={{ zIndex: 10 }}>
-                                        <button 
-                                            type="button"
-                                            className="btn btn-sm rounded-circle shadow-sm d-flex align-items-center justify-content-center menu-action-btn"
-                                            style={{ width: '28px', height: '28px' }}
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setOpenDropdown(isMenuOpen ? null : item.id);
-                                            }}
-                                        >
-                                            <i className="bi bi-three-dots-vertical text-dark fs-7"></i>
-                                        </button>
-
-                                        {isMenuOpen && (
-                                            <div 
-                                                className="custom-dropdown shadow border rounded-2 bg-white position-absolute end-0 mt-1 overflow-hidden animate__animated animate__fadeIn animate__faster" 
-                                                style={{ width: '130px', zIndex: 20 }}
-                                            >
-                                                {!isFilePdf ? (
-                                                    <button 
-                                                        type="button"
-                                                        className="dropdown-item-btn text-dark"
-                                                        onClick={(e) => { e.stopPropagation(); handleOpenLightbox(section.items, item.file_path); setOpenDropdown(null); }}
-                                                    >
-                                                        <i className="bi bi-arrows-fullscreen me-2 text-muted"></i> View
-                                                    </button>
-                                                ) : (
-                                                    <a 
-                                                        href={fileUrl} 
-                                                        target="_blank" 
-                                                        rel="noreferrer" 
-                                                        className="dropdown-item-btn text-dark text-decoration-none"
-                                                        onClick={(e) => { e.stopPropagation(); setOpenDropdown(null); }}
-                                                    >
-                                                        <i className="bi bi-box-arrow-up-right me-2 text-muted"></i> View PDF
-                                                    </a>
-                                                )}
-                                                
-                                                <button 
-                                                    type="button"
-                                                    className="dropdown-item-btn text-dark"
-                                                    onClick={(e) => {
-                                                        handleDownloadMedia(e, item.id, item.file_path);
-                                                        setOpenDropdown(null);
-                                                    }}
-                                                >
-                                                    <i className="bi bi-download me-2 text-muted"></i> Download
+                                    <div className="md-overlay">
+                                        <span className="md-name" title={fileName}>{fileName}</span>
+                                        <div className="md-actions">
+                                            {isFilePdf ? (
+                                                <a href={fileUrl} target="_blank" rel="noreferrer" className="md-act" title="View PDF">
+                                                    <i className="bi bi-box-arrow-up-right"></i>
+                                                </a>
+                                            ) : (
+                                                <button type="button" className="md-act" title="View" onClick={() => handleOpenLightbox(section.items, item.file_path)}>
+                                                    <i className="bi bi-arrows-fullscreen"></i>
                                                 </button>
-                                                
-                                                <div className="border-top my-0"></div>
-                                                
-                                                <button 
-                                                    type="button"
-                                                    className="dropdown-item-btn text-danger"
-                                                    onClick={(e) => { e.stopPropagation(); handleDeleteMedia(item.id); setOpenDropdown(null); }}
-                                                >
-                                                    <i className="bi bi-trash me-2 text-danger"></i> Delete
-                                                </button>
-                                            </div>
-                                        )}
+                                            )}
+                                            <button type="button" className="md-act" title="Download" onClick={(e) => handleDownloadMedia(e, item.id, item.file_path)}>
+                                                <i className="bi bi-download"></i>
+                                            </button>
+                                            <button type="button" className="md-act danger" title="Delete" onClick={(e) => { e.stopPropagation(); handleDeleteMedia(item.id); }}>
+                                                <i className="bi bi-trash"></i>
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
                             );
                         })}
                     </div>
-                </div>
+                </SectionCard>
             ))}
 
             <Lightbox
@@ -308,59 +288,6 @@ const MediaTab = ({ lead, onRefresh }) => {
                 index={lightboxIndex}
                 slides={lightboxSlides}
             />
-
-            <style>{`
-                .media-grid {
-                    display: grid;
-                    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-                    gap: 16px;
-                }
-                .media-item-card, .add-photo {
-                    height: 130px;
-                }
-                @media (min-width: 576px) {
-                    .media-grid {
-                        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-                        gap: 20px;
-                    }
-                    .media-item-card, .add-photo {
-                        height: 150px;
-                    }
-                }
-                .add-photo:hover {
-                    background-color: #f0f4f9 !important;
-                    border-color: #0d6efd !important;
-                }
-                .menu-action-btn {
-                    background: rgba(255, 255, 255, 0.9);
-                    backdrop-filter: blur(4px);
-                    transition: all 0.2s ease;
-                    border: 1px solid rgba(0,0,0,0.08);
-                }
-                .menu-action-btn:hover {
-                    background: #ffffff;
-                    transform: scale(1.05);
-                }
-                .custom-dropdown {
-                    box-shadow: 0 4px 12px rgba(0,0,0,0.15) !important;
-                }
-                .custom-dropdown .dropdown-item-btn {
-                    display: flex;
-                    align-items: center;
-                    padding: 8px 12px;
-                    background: transparent;
-                    border: none;
-                    font-size: 12px;
-                    font-weight: 500;
-                    text-align: left;
-                    width: 100%;
-                    transition: background 0.15s ease;
-                    cursor: pointer;
-                }
-                .custom-dropdown .dropdown-item-btn:hover {
-                    background-color: #f8f9fa;
-                }
-            `}</style>
         </div>
     );
 };

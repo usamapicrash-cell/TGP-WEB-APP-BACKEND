@@ -5,6 +5,9 @@ import ManualPaymentModal from '../../modal/ManualPaymentModal';
 import HelcimLinkModal from '../../modal/HelcimLinkModal';
 import HelcimIframeModal from '../../modal/HelcimIframeModal';
 import { toast } from 'react-hot-toast';
+import { TabStyles, SectionCard, StatCard, Pill, EmptyState } from '../../../../components/TabKit';
+
+const money = (n) => `$${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const PaymentsTab = ({ leadId, leadValue }) => {
     const [isHelcimModalOpen, setIsHelcimModalOpen] = useState(false);
@@ -32,7 +35,7 @@ const PaymentsTab = ({ leadId, leadValue }) => {
             } else if (leadData && leadData.data && leadData.data.value) {
                 setCurrentLeadValue(leadData.data.value);
             }
-            
+
             setError(null);
         } catch (err) {
             console.error("Error fetching data:", err);
@@ -42,7 +45,7 @@ const PaymentsTab = ({ leadId, leadValue }) => {
         }
     };
 
-    useEffect(() => { fetchInvoices(); }, [leadId]);
+    useEffect(() => { fetchInvoices(); }, [leadId]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => {
         if (leadValue) {
             setCurrentLeadValue(leadValue);
@@ -53,7 +56,7 @@ const PaymentsTab = ({ leadId, leadValue }) => {
     const stats = useMemo(() => {
         const totalContract = parseFloat(currentLeadValue || 0);
         const totalPaid = invoices.reduce((acc, inv) => acc + parseFloat(inv.paid_amount || 0), 0);
-        
+
         return {
             total: totalContract,
             paid: totalPaid,
@@ -61,11 +64,13 @@ const PaymentsTab = ({ leadId, leadValue }) => {
         };
     }, [invoices, currentLeadValue]);
 
+    const percentCollected = stats.total > 0 ? Math.min(100, (stats.paid / stats.total) * 100) : 0;
+
     const handleResendLink = async (id) => {
         const toastId = toast.loading("Fetching payment link...");
         try {
             const { data } = await api.post(`/invoice/${id}/resend-link`);
-            
+
             if (data.checkout_url) {
                 window.open(data.checkout_url, '_blank');
                 toast.success("Payment link opened!", { id: toastId });
@@ -81,14 +86,14 @@ const PaymentsTab = ({ leadId, leadValue }) => {
         const toastId = toast.loading("Generating Invoice PDF...");
         try {
             const response = await api.get(`/invoice/${id}/pdf`, { responseType: 'blob' });
-            
+
             const file = new Blob([response.data], { type: 'application/pdf' });
             const fileURL = URL.createObjectURL(file);
-            
+
             window.open(fileURL);
-            
+
             toast.success("Invoice PDF Opened", { id: toastId });
-            
+
             setTimeout(() => URL.revokeObjectURL(fileURL), 10000);
         } catch (err) {
             console.error("PDF Error:", err);
@@ -96,86 +101,86 @@ const PaymentsTab = ({ leadId, leadValue }) => {
         }
     };
 
+    const invoiceTone = (status) => (status === 'PAID' ? 'success' : status === 'PARTIAL' ? 'warning' : 'danger');
+
     return (
-        <div className="animate__animated animate__fadeIn px-1 px-sm-0">
+        <div className="d-flex flex-column gap-3 animate__animated animate__fadeIn">
+            <TabStyles />
+
             {/* Summary Cards */}
-            <div className="row g-2 g-sm-3 mb-3 mb-sm-4">
-                <SummaryCard title="Contract Total" amount={stats.total} color="#2b3a67" icon="bi-file-earmark-medical" type="primary" />
-                <SummaryCard title="Total Collected" amount={stats.paid} color="#198754" icon="bi-cash-stack" type="success" />
-                <SummaryCard title="Remaining Balance" amount={stats.balance} color="#dc3545" icon="bi-clock-history" type="danger" />
-            </div>
-
-            {/* Action Buttons */}
-            <div className="row g-2 g-sm-3 mb-3 mb-sm-4">
-                <div className="col-12 col-sm-6">
-                    <button 
-                        onClick={() => setIsHelcimModalOpen(true)} 
-                        className="btn btn-primary w-100 py-2 py-sm-2 shadow-sm border-0 fw-bold d-flex align-items-center justify-content-center" 
-                        style={{ backgroundColor: '#2b3a67', borderRadius: '8px', fontSize: '0.75rem', letterSpacing: '0.5px' }}
-                    >
-                        <i className="bi bi-send me-2"></i> SEND HELCIM PAYMENT LINK
-                    </button>
+            <div className="row g-3">
+                <div className="col-12 col-sm-4">
+                    <StatCard label="Contract Total" value={money(stats.total)} icon="bi-file-earmark-medical" tone="primary" footer="Agreed value of this job" />
                 </div>
-
-                <div className="col-12 col-sm-6">
-                    <button 
-                        onClick={() => setIsModalOpen(true)} 
-                        className="btn btn-outline-dark w-100 py-2 py-sm-2 fw-bold d-flex align-items-center justify-content-center" 
-                        style={{ borderRadius: '8px', fontSize: '0.75rem', letterSpacing: '0.5px' }}
-                    >
-                        <i className="bi bi-plus-circle me-2"></i> RECORD MANUAL PAYMENT
-                    </button>
+                <div className="col-12 col-sm-4">
+                    <StatCard label="Total Collected" value={money(stats.paid)} icon="bi-cash-stack" tone="success" progress={percentCollected} footer={`${percentCollected.toFixed(0)}% of contract`} />
+                </div>
+                <div className="col-12 col-sm-4">
+                    <StatCard label="Remaining Balance" value={money(stats.balance)} icon="bi-clock-history" tone="danger" footer={stats.balance === 0 && stats.total > 0 ? 'Fully paid' : 'Still to collect'} />
                 </div>
             </div>
 
-            {/* Invoices Table */}
-            <StatusHandler loading={loading} error={error} data={invoices}>
-                <div className="card border-0 shadow-sm mb-4" style={{ borderRadius: '12px', overflow: 'hidden' }}>
-                    <div className="table-responsive">
-                        <table className="table table-hover align-middle mb-0 text-nowrap">
-                            <thead className="bg-light">
+            {/* Invoices */}
+            <SectionCard
+                icon="bi-receipt"
+                title="Invoices"
+                subtitle="Payment links, manual payments and invoice PDFs"
+                flush
+                action={
+                    <>
+                        <button type="button" onClick={() => setIsModalOpen(true)} className="tk-btn tk-btn-outline">
+                            <i className="bi bi-plus-circle"></i> Record Manual Payment
+                        </button>
+                        <button type="button" onClick={() => setIsHelcimModalOpen(true)} className="tk-btn tk-btn-primary">
+                            <i className="bi bi-send"></i> Send Helcim Payment Link
+                        </button>
+                    </>
+                }
+            >
+                <StatusHandler loading={loading} error={error} data={invoices}>
+                    <div className="tk-table-wrap">
+                        <table className="tk-table">
+                            <thead>
                                 <tr>
-                                    <th className="ps-3 ps-sm-4 text-muted small fw-bold bg-transparent">INVOICE #</th>
-                                    <th className="text-muted small fw-bold bg-transparent">STATUS</th>
-                                    <th className="text-muted small fw-bold bg-transparent">AMOUNT</th>
-                                    <th className="text-muted small fw-bold bg-transparent">PAID</th>
-                                    <th className="text-muted small fw-bold bg-transparent">DATE</th>
-                                    <th className="text-end pe-3 pe-sm-4 text-muted small fw-bold bg-transparent">ACTIONS</th>
+                                    <th>Invoice #</th>
+                                    <th>Status</th>
+                                    <th>Amount</th>
+                                    <th>Paid</th>
+                                    <th>Date</th>
+                                    <th className="text-end">Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {invoices.length > 0 ? invoices.map((inv) => (
                                     <tr key={inv.id}>
-                                        <td className="ps-3 ps-sm-4 fw-bold text-dark">{inv.invoice_number}</td>
-                                        <td>
-                                            <span className={`badge rounded-pill px-2 px-sm-3 py-1 ${
-                                                inv.status === 'PAID' ? 'text-success bg-success-subtle' : 
-                                                inv.status === 'PARTIAL' ? 'text-warning bg-warning-subtle' : 'text-danger bg-danger-subtle'
-                                            }`} style={{ fontSize: '10px' }}>
-                                                {inv.status}
-                                            </span>
+                                        <td className="fw-bold" style={{ color: '#2b3a67' }}>{inv.invoice_number}</td>
+                                        <td><Pill tone={invoiceTone(inv.status)}>{inv.status}</Pill></td>
+                                        <td className="fw-semibold text-dark">{money(inv.total_amount)}</td>
+                                        <td className="fw-semibold" style={{ color: '#198754' }}>{money(inv.paid_amount)}</td>
+                                        <td className="text-muted" style={{ fontSize: '.8rem', whiteSpace: 'nowrap' }}>
+                                            <i className="bi bi-calendar3 me-1"></i>
+                                            {new Date(inv.created_at).toLocaleDateString()}
                                         </td>
-                                        <td className="fw-semibold">${parseFloat(inv.total_amount).toLocaleString()}</td>
-                                        <td className="text-success fw-medium">${parseFloat(inv.paid_amount).toLocaleString()}</td>
-                                        <td className="text-muted small">{new Date(inv.created_at).toLocaleDateString()}</td>
-                                        <td className="text-end pe-3 pe-sm-4">
+                                        <td className="text-end" style={{ whiteSpace: 'nowrap' }}>
                                             {/* 1. VIEW & PDF ACTION */}
-                                            <button 
+                                            <button
+                                                type="button"
                                                 onClick={() => handleViewInvoicePdf(inv.id)}
-                                                className="btn btn-light btn-sm rounded-circle me-1 me-sm-2 text-danger border-0" 
+                                                className="tk-icon-btn"
                                                 title="Download PDF"
-                                                style={{ width: '32px', height: '32px' }}
+                                                style={{ color: '#dc3545' }}
                                             >
                                                 <i className="bi bi-file-earmark-pdf"></i>
                                             </button>
 
                                             {/* 2. SMART RESEND (Only for Helcim & Unpaid) */}
                                             {(inv.status === 'DUE') && (
-                                                <button 
+                                                <button
+                                                    type="button"
                                                     onClick={() => handleResendLink(inv.id)}
-                                                    className="btn btn-light btn-sm rounded-circle text-primary border-0" 
+                                                    className="tk-icon-btn ms-2"
                                                     title="Resend Helcim Link"
-                                                    style={{ width: '32px', height: '32px' }}
+                                                    style={{ color: '#2b3a67' }}
                                                 >
                                                     <i className="bi bi-arrow-clockwise"></i>
                                                 </button>
@@ -184,20 +189,19 @@ const PaymentsTab = ({ leadId, leadValue }) => {
                                     </tr>
                                 )) : (
                                     <tr>
-                                        <td colSpan="6" className="text-center py-4 py-sm-5">
-                                            <i className="bi bi-receipt text-muted opacity-25" style={{ fontSize: '2.5rem' }}></i>
-                                            <p className="text-muted small mt-2 mb-0">No invoices have been generated for this lead yet.</p>
+                                        <td colSpan="6" style={{ padding: 0 }}>
+                                            <EmptyState icon="bi-receipt" title="No invoices yet" text="No invoices have been generated for this lead yet." />
                                         </td>
                                     </tr>
                                 )}
                             </tbody>
                         </table>
                     </div>
-                </div>
-            </StatusHandler>
+                </StatusHandler>
+            </SectionCard>
 
             {/* Modals */}
-            <HelcimLinkModal 
+            <HelcimLinkModal
                 isOpen={isHelcimModalOpen}
                 onClose={() => setIsHelcimModalOpen(false)}
                 leadId={leadId}
@@ -205,7 +209,7 @@ const PaymentsTab = ({ leadId, leadValue }) => {
                 onSuccess={fetchInvoices}
             />
 
-            <HelcimIframeModal 
+            <HelcimIframeModal
                 isOpen={isIframeModalOpen}
                 onClose={() => setIsIframeModalOpen(false)}
                 leadId={leadId}
@@ -213,35 +217,14 @@ const PaymentsTab = ({ leadId, leadValue }) => {
                 onSuccess={fetchInvoices}
             />
 
-            <ManualPaymentModal 
-                isOpen={isModalOpen} 
-                onClose={() => setIsModalOpen(false)} 
+            <ManualPaymentModal
+                isOpen={isModalOpen}
+                onClose={() => setIsModalOpen(false)}
                 leadId={leadId}
-                onPaymentSuccess={fetchInvoices} 
+                onPaymentSuccess={fetchInvoices}
             />
         </div>
     );
 };
-
-// --- Reusable Summary Card ---
-const SummaryCard = ({ title, amount, color, icon, type }) => (
-    <div className="col-12 col-sm-4">
-        <div className="card border-0 shadow-sm p-3 h-100" style={{ borderRadius: '12px', borderLeft: `5px solid ${color}` }}>
-            <div className="d-flex justify-content-between align-items-center align-items-sm-start">
-                <div>
-                    <label className="text-muted small fw-bold mb-1" style={{ fontSize: '0.65rem', letterSpacing: '0.5px' }}>
-                        {title.toUpperCase()}
-                    </label>
-                    <h4 className={`fw-bold mb-0 text-${type} fs-4 fs-sm-3`} style={{ letterSpacing: '-0.5px' }}>
-                        ${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </h4>
-                </div>
-                <div className={`bg-${type}-subtle rounded-3 p-2 text-${type} d-flex align-items-center justify-content-center flex-shrink-0`} style={{ width: '38px', height: '38px' }}>
-                    <i className={`bi ${icon}`} style={{ fontSize: '1.1rem' }}></i>
-                </div>
-            </div>
-        </div>
-    </div>
-);
 
 export default PaymentsTab;
