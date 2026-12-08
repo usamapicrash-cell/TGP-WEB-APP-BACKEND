@@ -5,6 +5,7 @@ import { logOut } from '../store';
 import api from '../api/axios';
 import { useCall } from '../context/CallingContext';
 import VoicemailPlayer from '../components/VoicemailPlayer';
+import GlobalSearch from '../components/GlobalSearch';
 
 const NAVY = '#34497e';
 const COLLAPSE_KEY = 'tgp_sidebar_collapsed';
@@ -31,9 +32,10 @@ const AdminLayout = () => {
 
     const [showNotifications, setShowNotifications] = useState(false);
     const [showMissedCalls, setShowMissedCalls] = useState(false);
+    const [showGlobalSearch, setShowGlobalSearch] = useState(false);
     const [notifications, setNotifications] = useState([]);
     const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-    const [isCollapsed, setIsCollapsed] = useState(readCollapsed); // yaad rakhta hai
+    const [isCollapsed, setIsCollapsed] = useState(readCollapsed);
     const [faviconError, setFaviconError] = useState(false);
 
     // QuickBooks Status & Dropdown States
@@ -41,7 +43,6 @@ const AdminLayout = () => {
     const [showQbDropdown, setShowQbDropdown] = useState(false);
     const [qbLoading, setQbLoading] = useState(false);
 
-    // Dynamic Safe API Base URL
     const getApiBaseUrl = () => {
         if (api.defaults?.baseURL) return api.defaults.baseURL;
         if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) {
@@ -52,7 +53,6 @@ const AdminLayout = () => {
 
     const apiBaseUrl = getApiBaseUrl();
 
-    // 1. Fetch QuickBooks Status
     const fetchQbStatus = async () => {
         try {
             const response = await api.get('/quickbooks/status');
@@ -63,7 +63,6 @@ const AdminLayout = () => {
         }
     };
 
-    // 2. Fetch Notifications from API
     const fetchNotifications = async () => {
         try {
             const response = await api.get('/notifications');
@@ -73,7 +72,6 @@ const AdminLayout = () => {
         }
     };
 
-    // 3. Initial load and Polling
     useEffect(() => {
         fetchNotifications();
         fetchQbStatus();
@@ -83,30 +81,28 @@ const AdminLayout = () => {
         return () => clearInterval(interval);
     }, []);
 
-    // Collapse state save
     useEffect(() => {
         try {
             localStorage.setItem(COLLAPSE_KEY, isCollapsed ? '1' : '0');
         } catch (e) { /* ignore */ }
     }, [isCollapsed]);
 
-    // Dismiss seen missed calls when dropdown closes
     useEffect(() => {
         if (!showMissedCalls) dismissSeenMissedCalls();
     }, [showMissedCalls]);
 
-    // 4. Close Dropdowns on outside click
+    // Close all dropdowns on outside click
     useEffect(() => {
         const closeDropdowns = () => {
             setShowNotifications(false);
             setShowMissedCalls(false);
             setShowQbDropdown(false);
+            setShowGlobalSearch(false);
         };
         window.addEventListener('click', closeDropdowns);
         return () => window.removeEventListener('click', closeDropdowns);
     }, []);
 
-    // Lock body scroll when mobile sidebar is open
     useEffect(() => {
         if (isMobileSidebarOpen) {
             document.body.style.overflow = 'hidden';
@@ -222,6 +218,7 @@ const AdminLayout = () => {
 
     useEffect(() => {
         setIsMobileSidebarOpen(false);
+        setShowGlobalSearch(false);
     }, [location.pathname]);
 
     const groupedNav = [
@@ -231,7 +228,6 @@ const AdminLayout = () => {
         { title: 'Settings', items: navItems.filter(i => i.group === 'ACCOUNT') },
     ];
 
-    // Mobile par sidebar hamesha full (expanded) dikhe
     const showLabels = !isCollapsed || isMobileSidebarOpen;
 
     return (
@@ -248,7 +244,7 @@ const AdminLayout = () => {
             {/* SIDEBAR */}
             <aside className={`tgp-sidebar ${isCollapsed ? 'is-collapsed' : ''} ${isMobileSidebarOpen ? 'mobile-open' : ''}`}>
 
-                {/* Edge toggle: sidebar ke kinare par floating round button */}
+                {/* Edge toggle */}
                 <button
                     type="button"
                     className="tgp-edge-toggle d-none d-lg-flex"
@@ -282,7 +278,6 @@ const AdminLayout = () => {
                         )}
                     </Link>
 
-                    {/* Mobile Close Button */}
                     <button
                         type="button"
                         className="tgp-mobile-close d-lg-none"
@@ -329,7 +324,7 @@ const AdminLayout = () => {
                     ))}
                 </nav>
 
-                {/* SIDEBAR FOOTER (PROFILE + LOGOUT) */}
+                {/* SIDEBAR FOOTER */}
                 <div className="tgp-sidebar-footer">
                     <Link
                         to="/admin/profile"
@@ -365,7 +360,7 @@ const AdminLayout = () => {
 
                 {/* TOPBAR HEADER */}
                 <header className="tgp-topbar">
-                    <div className="d-flex align-items-center gap-3 overflow-hidden">
+                    <div className="d-flex align-items-center gap-3 overflow-hidden flex-shrink-0">
                         <button
                             type="button"
                             className="tgp-hamburger-btn d-lg-none"
@@ -380,6 +375,19 @@ const AdminLayout = () => {
                         </div>
                     </div>
 
+                    {/* --- GLOBAL SEARCH --- */}
+                    <GlobalSearch
+                        isOpen={showGlobalSearch}
+                        onOpenChange={(val) => {
+                            setShowGlobalSearch(val);
+                            if (val) {
+                                setShowQbDropdown(false);
+                                setShowMissedCalls(false);
+                                setShowNotifications(false);
+                            }
+                        }}
+                    />
+
                     <div className="d-flex align-items-center gap-2 gap-sm-3 flex-shrink-0">
 
                         {/* --- QUICKBOOKS STATUS & DROPDOWN --- */}
@@ -391,6 +399,7 @@ const AdminLayout = () => {
                                     setShowQbDropdown(!showQbDropdown);
                                     setShowMissedCalls(false);
                                     setShowNotifications(false);
+                                    setShowGlobalSearch(false);
                                 }}
                             >
                                 <span className={`tgp-status-dot ${isQbConnected ? 'bg-success' : 'bg-danger'}`}></span>
@@ -457,6 +466,7 @@ const AdminLayout = () => {
                                     setShowMissedCalls(willOpen);
                                     setShowNotifications(false);
                                     setShowQbDropdown(false);
+                                    setShowGlobalSearch(false);
                                     if (willOpen && unreadMissedCount > 0) {
                                         markMissedCallsSeen();
                                     }
@@ -554,6 +564,7 @@ const AdminLayout = () => {
                                     setShowNotifications(!showNotifications);
                                     setShowMissedCalls(false);
                                     setShowQbDropdown(false);
+                                    setShowGlobalSearch(false);
                                 }}
                             >
                                 <i className="bi bi-bell"></i>
@@ -667,7 +678,6 @@ const AdminLayout = () => {
                 }
                 .tgp-sidebar.is-collapsed { width: var(--tgp-sidebar-collapsed-w); }
 
-                /* Edge toggle (floating round button) */
                 .tgp-edge-toggle {
                     position: absolute;
                     top: 78px;
@@ -732,7 +742,7 @@ const AdminLayout = () => {
                     color: var(--tgp-text-main); display: flex; align-items: center; justify-content: center;
                 }
 
-                /* ===== NAVIGATION (no scroll on normal screens) ===== */
+                /* ===== NAVIGATION ===== */
                 .tgp-sidebar-nav {
                     flex: 1;
                     min-height: 0;
@@ -748,7 +758,7 @@ const AdminLayout = () => {
                     font-size: 0.62rem;
                     font-weight: 700;
                     letter-spacing: 0.1em;
-                    color: #a3adbd;
+                    color: #94a3b8;
                     padding: 8px 12px 4px;
                     text-transform: uppercase;
                 }
@@ -760,7 +770,7 @@ const AdminLayout = () => {
                     gap: 11px;
                     height: 40px;
                     padding: 0 12px;
-                    margin-bottom: 2px;
+                    margin-bottom: 5px;
                     border-radius: 12px;
                     text-decoration: none;
                     font-size: 0.82rem;
@@ -889,7 +899,7 @@ const AdminLayout = () => {
                     display: flex;
                     align-items: center;
                     justify-content: space-between;
-                    gap: 12px;
+                    gap: 14px;
                     position: sticky;
                     top: 0;
                     z-index: 1020;
@@ -956,7 +966,6 @@ const AdminLayout = () => {
                         box-shadow: none;
                     }
                     .tgp-sidebar.mobile-open { transform: translateX(0); box-shadow: 8px 0 30px rgba(15, 23, 42, 0.18); }
-                    /* mobile par collapsed styling na lage */
                     .tgp-sidebar.is-collapsed .tgp-sidebar-header { padding: 0 16px; justify-content: space-between; }
                     .tgp-sidebar.is-collapsed .tgp-nav-link { justify-content: flex-start; padding: 0 12px; height: 40px; }
                     .tgp-sidebar.is-collapsed .tgp-sidebar-footer { flex-direction: row; padding: 10px; }

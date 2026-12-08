@@ -26,6 +26,7 @@ use App\Http\Controllers\Api\{
     EmailController,
     SmsCommunicationController,
     CallLogController,
+    GlobalSearchController,
 };
 use App\Http\Controllers\QuickBooksController;
 use Illuminate\Http\Request;
@@ -73,6 +74,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // 🔐 Admin + Executive
     Route::middleware('role:executive,admin')->group(function () {
+        Route::get('/global-search', [GlobalSearchController::class, 'search']);
+
         Route::get('/dashboard-data', [DashboardController::class, 'index']);
         Route::get('/reports/analytics', [ReportController::class, 'analytics']);   // 👈 naya route
         // Get emails for a specific lead/customer

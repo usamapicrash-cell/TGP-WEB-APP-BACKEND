@@ -206,7 +206,7 @@ const WorkOrderDetailView = ({ order, onBack }) => {
     const displayName = loading ? 'Loading...' : (fullOrderData?.title || lead?.client_name || `Job #${order.id}`);
 
     return (
-        <div className="ldv-page container-fluid px-3 py-3 px-md-4">
+        <div className="ldv-page container-fluid px-0 py-0 px-md-0">
             {/* ---------------- Back ---------------- */}
             <button type="button" className="ldv-back" onClick={onBack}>
                 <i className="bi bi-arrow-left"></i> Back to work orders

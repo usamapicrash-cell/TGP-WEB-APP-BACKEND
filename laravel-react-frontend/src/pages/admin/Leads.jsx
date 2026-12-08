@@ -201,7 +201,7 @@ const AdminLeads = () => {
 
     if (selectedLead) {
         return (
-            <div className="p-2 p-md-3">
+            <div className="">
                 <LeadDetailView
                     key={selectedLead.id}
                     lead={selectedLead}
