@@ -21,7 +21,7 @@ class GlobalSearchController extends Controller
 
         $like = "%{$q}%";
 
-        // 1. Leads & Quotes (Exclude leads that have already become Jobs / Won)
+        // 1. Leads & Quotes (Only active leads, excluding leads converted to Jobs)
         $leads = Lead::query()
             ->where(function ($sub) use ($like) {
                 $sub->where('client_name', 'like', $like)
@@ -35,17 +35,11 @@ class GlobalSearchController extends Controller
                     ->orWhere('job_address', 'like', $like);
             })
             ->where(function ($qBuilder) {
-                // Apne Lead status values ke mutabiq rakhein (e.g. 'won', 'converted', 'job')
                 $qBuilder->whereNull('status')
-                    ->orWhereNotIn('status', ['won', 'converted', 'job', 'work_order']);
+                    ->orWhereRaw('LOWER(status) != ?', ['job']);
             })
             ->whereDoesntHave('gjob', function ($jobQ) {
-                // Agar GJob sirf initial 'lead' stage mein hai to lead rehne do,
-                // lekin agar job aage barh chuki hai (status != 'lead' ya work_status set hai) to job mein dikhao
-                $jobQ->where(function ($sub) {
-                    $sub->where('status', '!=', 'lead')
-                        ->orWhereNotNull('work_status');
-                });
+                $jobQ->where('status', 'job');
             })
             ->latest('id')
             ->limit(4)
@@ -56,25 +50,27 @@ class GlobalSearchController extends Controller
                 'subtitle' => collect([
                     $l->lead_number,
                     $l->phone,
-                    $l->company,
                     $l->email,
+                    $l->company,
                 ])->filter()->implode(' • '),
                 'status' => $l->status,
                 'route' => "/admin/leads/{$l->id}",
             ]);
 
-        // 2. Work Orders (GJob -> gjobs table)
+        // 2. Work Orders / Jobs (Includes client email, phone, lead_number, job_number, title)
         $workOrders = GJob::query()
-            ->with('lead:id,client_name,lead_number,job_address,address')
+            ->with('lead:id,client_name,lead_number,email,phone,job_address,address')
+            ->where('status', 'job')
             ->where(function ($sub) use ($like) {
                 $sub->where('job_number', 'like', $like)
                     ->orWhere('title', 'like', $like)
                     ->orWhere('description', 'like', $like)
-                    ->orWhere('status', 'like', $like)
                     ->orWhere('work_status', 'like', $like)
                     ->orWhereHas('lead', function ($lq) use ($like) {
                         $lq->where('client_name', 'like', $like)
                             ->orWhere('lead_number', 'like', $like)
+                            ->orWhere('email', 'like', $like)
+                            ->orWhere('phone', 'like', $like)
                             ->orWhere('job_address', 'like', $like)
                             ->orWhere('address', 'like', $like);
                     });
@@ -87,8 +83,9 @@ class GlobalSearchController extends Controller
                 'title' => $w->job_number ?: ($w->title ?: "Job #{$w->id}"),
                 'subtitle' => collect([
                     $w->lead?->client_name,
+                    $w->lead?->email,
+                    $w->lead?->phone,
                     $w->title,
-                    $w->lead?->job_address ?: $w->lead?->address,
                 ])->filter()->implode(' • '),
                 'status' => $w->work_status ?: $w->status,
                 'route' => "/admin/work-orders/{$w->id}",
@@ -141,7 +138,7 @@ class GlobalSearchController extends Controller
 
         // 5. Purchase Orders
         $purchaseOrders = PurchaseOrder::query()
-            ->with(['supplier:id,name', 'lead:id,client_name,lead_number'])
+            ->with(['supplier:id,name', 'lead:id,client_name,lead_number,email'])
             ->where(function ($sub) use ($like) {
                 $sub->where('po_number', 'like', $like)
                     ->orWhere('notes', 'like', $like)
@@ -150,7 +147,8 @@ class GlobalSearchController extends Controller
                     ->orWhereHas('supplier', fn ($sq) => $sq->where('name', 'like', $like))
                     ->orWhereHas('lead', function ($lq) use ($like) {
                         $lq->where('client_name', 'like', $like)
-                            ->orWhere('lead_number', 'like', $like);
+                            ->orWhere('lead_number', 'like', $like)
+                            ->orWhere('email', 'like', $like);
                     });
             })
             ->latest('id')
