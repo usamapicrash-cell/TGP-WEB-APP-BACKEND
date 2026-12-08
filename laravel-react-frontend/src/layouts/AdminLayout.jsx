@@ -952,7 +952,7 @@ const AdminLayout = () => {
 
                 /* Chhoti height: section titles chhupa do taaki scroll na aaye */
                 @media (min-width: 992px) and (max-height: 760px) {
-                    .tgp-nav-section-title { display: none; }
+                    // .tgp-nav-section-title { display: none; }
                     .tgp-nav-section { padding-top: 4px; margin-bottom: 0; border-top: 1px solid var(--tgp-border); }
                     .tgp-nav-section:first-child { border-top: 0; padding-top: 0; }
                     .tgp-nav-link { height: 38px; }

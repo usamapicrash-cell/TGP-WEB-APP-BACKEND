@@ -21,7 +21,7 @@ class GlobalSearchController extends Controller
 
         $like = "%{$q}%";
 
-        // 1. Leads & Quotes
+        // 1. Leads & Quotes (Exclude leads that have already become Jobs / Won)
         $leads = Lead::query()
             ->where(function ($sub) use ($like) {
                 $sub->where('client_name', 'like', $like)
@@ -33,6 +33,19 @@ class GlobalSearchController extends Controller
                     ->orWhere('company', 'like', $like)
                     ->orWhere('address', 'like', $like)
                     ->orWhere('job_address', 'like', $like);
+            })
+            ->where(function ($qBuilder) {
+                // Apne Lead status values ke mutabiq rakhein (e.g. 'won', 'converted', 'job')
+                $qBuilder->whereNull('status')
+                    ->orWhereNotIn('status', ['won', 'converted', 'job', 'work_order']);
+            })
+            ->whereDoesntHave('gjob', function ($jobQ) {
+                // Agar GJob sirf initial 'lead' stage mein hai to lead rehne do,
+                // lekin agar job aage barh chuki hai (status != 'lead' ya work_status set hai) to job mein dikhao
+                $jobQ->where(function ($sub) {
+                    $sub->where('status', '!=', 'lead')
+                        ->orWhereNotNull('work_status');
+                });
             })
             ->latest('id')
             ->limit(4)
