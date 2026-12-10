@@ -200,6 +200,12 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/drop-voicemail', [SmsCommunicationController::class, 'dropOutboundVoicemail']);
             Route::post('/drop-voicemail/cancel', [SmsCommunicationController::class, 'cancelVoicemailDrop']);
 
+            // Voicemail templates (managed from the Dialer page)
+            Route::get('/voicemail-templates', [\App\Http\Controllers\Api\VoicemailTemplateController::class, 'index']);
+            Route::post('/voicemail-templates', [\App\Http\Controllers\Api\VoicemailTemplateController::class, 'store']);
+            Route::put('/voicemail-templates/{id}', [\App\Http\Controllers\Api\VoicemailTemplateController::class, 'update']);
+            Route::delete('/voicemail-templates/{id}', [\App\Http\Controllers\Api\VoicemailTemplateController::class, 'destroy']);
+
             Route::get('/missed-calls', [CallLogController::class, 'missedCalls']);
             Route::post('/call-logs/mark-seen', [CallLogController::class, 'markAllSeen']);
             Route::get('/call-logs/{id}/voicemail', [SmsCommunicationController::class, 'streamVoicemail']);
@@ -232,5 +238,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/communications/create-vonage-user', [SmsCommunicationController::class, 'createVonageUser']);
 
         Route::post('/communications/vonage/connect-fallback', [SmsCommunicationController::class, 'voiceConnectFallback']);
+        // Virtual test phone (VONAGE_TEST_NUMBER + TEST_PHONE_KEY set hone par hi kaam karta hai)
+        Route::get('/test-phone/call-portal', [\App\Http\Controllers\Api\TestPhoneController::class, 'callPortal']);
+        Route::get('/test-phone/sms', [\App\Http\Controllers\Api\TestPhoneController::class, 'sendSmsToPortal']);
         Route::post('/communications/vonage/after-connect', [SmsCommunicationController::class, 'voiceAfterConnect']);
         Route::post('/communications/vonage/recording', [SmsCommunicationController::class, 'voiceRecordingWebhook']);

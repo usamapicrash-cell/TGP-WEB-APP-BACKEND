@@ -572,10 +572,153 @@ const CallLogPanel = ({ refreshToken, onRedial }) => {
 };
 
 /* ============================================================
+   VOICEMAIL TEMPLATES  (shared list: add / edit / delete)
+   Staff pick these during a call from the call widget.
+   ============================================================ */
+const TEMPLATE_TITLE_MAX = 60;
+const TEMPLATE_BODY_MAX = 500;
+const EMPTY_FORM = { id: null, title: '', body: '' };
+
+const VoicemailTemplatesModal = ({ templates, onChanged, onClose }) => {
+    const [form, setForm] = useState(null);        // null = list only, object = add/edit form
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState('');
+    const [deleteId, setDeleteId] = useState(null); // row waiting for "Yes, delete"
+
+    // Close with Escape
+    useEffect(() => {
+        const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [onClose]);
+
+    const startAdd = () => { setError(''); setDeleteId(null); setForm({ ...EMPTY_FORM }); };
+    const startEdit = (t) => { setError(''); setDeleteId(null); setForm({ id: t.id, title: t.title, body: t.body }); };
+    const cancelForm = () => { setForm(null); setError(''); };
+
+    const canSave = form && form.title.trim() && form.body.trim() && !saving;
+
+    const save = async () => {
+        if (!canSave) return;
+        setSaving(true);
+        setError('');
+        try {
+            const payload = { title: form.title.trim(), body: form.body.trim() };
+            if (form.id) await api.put(`/communications/voicemail-templates/${form.id}`, payload);
+            else await api.post('/communications/voicemail-templates', payload);
+            await onChanged();
+            setForm(null);
+        } catch (err) {
+            console.error('Template save error:', err);
+            setError('Could not save the template. Please try again.');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const remove = async (id) => {
+        setSaving(true);
+        setError('');
+        try {
+            await api.delete(`/communications/voicemail-templates/${id}`);
+            await onChanged();
+            setDeleteId(null);
+        } catch (err) {
+            console.error('Template delete error:', err);
+            setError('Could not delete the template. Please try again.');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <div className="vt-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+            <div className="vt-modal" role="dialog" aria-label="Voicemail templates">
+                <div className="vt-head">
+                    <div>
+                        <div className="vt-title">Voicemail templates</div>
+                        <div className="vt-sub">Shown to staff during a call. One tap plays the message after the beep.</div>
+                    </div>
+                    <button type="button" className="vt-x" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg"></i></button>
+                </div>
+
+                <div className="vt-body">
+                    {templates.length === 0 && !form && (
+                        <div className="vt-empty">No templates yet. Add your first one.</div>
+                    )}
+
+                    {templates.map((t) => (
+                        <div key={t.id} className={`vt-item ${form?.id === t.id ? 'is-editing' : ''}`}>
+                            <div className="vt-item-main">
+                                <div className="vt-item-title">{t.title}</div>
+                                <div className="vt-item-text">{t.body}</div>
+                            </div>
+                            {deleteId === t.id ? (
+                                <div className="vt-confirm">
+                                    <span>Delete?</span>
+                                    <button type="button" className="vt-btn vt-btn-danger" disabled={saving} onClick={() => remove(t.id)}>Yes</button>
+                                    <button type="button" className="vt-btn" onClick={() => setDeleteId(null)}>No</button>
+                                </div>
+                            ) : (
+                                <div className="vt-actions">
+                                    <button type="button" className="vt-icon" title="Edit" onClick={() => startEdit(t)}><i className="bi bi-pencil"></i></button>
+                                    <button type="button" className="vt-icon vt-icon-del" title="Delete" onClick={() => { setForm(null); setDeleteId(t.id); }}><i className="bi bi-trash3"></i></button>
+                                </div>
+                            )}
+                        </div>
+                    ))}
+
+                    {form && (
+                        <div className="vt-form">
+                            <div className="vt-form-title">{form.id ? 'Edit template' : 'New template'}</div>
+                            <input
+                                type="text"
+                                className="vt-input"
+                                placeholder="Name (e.g. Quote follow-up)"
+                                maxLength={TEMPLATE_TITLE_MAX}
+                                value={form.title}
+                                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                                autoFocus
+                            />
+                            <textarea
+                                className="vt-input"
+                                rows={4}
+                                placeholder="Message the client will hear"
+                                maxLength={TEMPLATE_BODY_MAX}
+                                value={form.body}
+                                onChange={(e) => setForm({ ...form, body: e.target.value })}
+                            />
+                            <div className="vt-count">{form.body.length}/{TEMPLATE_BODY_MAX}</div>
+                            <div className="d-flex gap-2 justify-content-end">
+                                <button type="button" className="vt-btn" onClick={cancelForm} disabled={saving}>Cancel</button>
+                                <button type="button" className="vt-btn vt-btn-primary" onClick={save} disabled={!canSave}>
+                                    {saving ? 'Saving…' : 'Save'}
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {error && <div className="vt-error"><i className="bi bi-exclamation-circle me-1"></i>{error}</div>}
+                </div>
+
+                {!form && (
+                    <div className="vt-foot">
+                        <button type="button" className="vt-btn vt-btn-primary" onClick={startAdd}>
+                            <i className="bi bi-plus-lg me-1"></i> Add template
+                        </button>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+};
+
+/* ============================================================
    DIALER PAGE
    ============================================================ */
 const Dialer = () => {
-    const { callState, makeCall, endCall } = useCall();
+    const { callState, makeCall, endCall, voicemailTemplates, fetchVoicemailTemplates } = useCall();
+    const [showTemplates, setShowTemplates] = useState(false);
     const [localDigits, setLocalDigits] = useState('');
     const [countryCodeOn, setCountryCodeOn] = useState(true); // +1 default ON
     const [clientName, setClientName] = useState('');
@@ -677,6 +820,9 @@ const Dialer = () => {
                 <div>
                     {/*<h5 className="fw-bold mb-0" style={{ color: DARK_TEXT }}>Dialer</h5>*/}
                     {/*<p className="text-muted mb-0" style={{ fontSize: '0.76rem' }}>Enter a number to dial — your call log updates automatically</p>*/}
+                    <button type="button" className="vt-open-btn" onClick={() => setShowTemplates(true)}>
+                        <i className="bi bi-voicemail"></i> Voicemail templates
+                    </button>
                 </div>
                 <span className={`dl-status-chip ${isBusy ? 'busy' : ''}`}>
                     <span className="dl-status-dot" />
@@ -805,6 +951,14 @@ const Dialer = () => {
                     <CallLogPanel refreshToken={refreshToken} onRedial={handleRedial} />
                 </div>
             </div>
+
+            {showTemplates && (
+                <VoicemailTemplatesModal
+                    templates={voicemailTemplates || []}
+                    onChanged={fetchVoicemailTemplates}
+                    onClose={() => setShowTemplates(false)}
+                />
+            )}
 
             <style>{`
                 /* offset = AdminLayout ke top header ki height. Agar neeche thoda scroll bache to is value ko adjust karein. */
@@ -1044,6 +1198,75 @@ const Dialer = () => {
                     .dl-segment { width: 100%; order: 3; }
                     .dl-seg-btn { flex: 1; justify-content: center; padding: 5px 6px; }
                     .dl-vm-panel { margin-left: 0; }
+                }
+            `}</style>
+
+            <style>{`
+                /* ===== Voicemail templates (button + modal) ===== */
+                .vt-open-btn {
+                    display: inline-flex; align-items: center; gap: 6px; border: 1px solid #e5e9f0; background: #fff;
+                    color: ${DARK_TEXT}; border-radius: 999px; padding: 5px 12px; font-size: .76rem; font-weight: 600;
+                    transition: background-color .15s ease, border-color .15s ease;
+                }
+                .vt-open-btn:hover { background: #f6f8fb; border-color: #d5dbe5; }
+                .vt-open-btn i { color: ${PURPLE}; }
+
+                .vt-overlay {
+                    position: fixed; inset: 0; z-index: 1080; background: rgba(15,23,42,.5);
+                    display: flex; align-items: center; justify-content: center; padding: 16px;
+                }
+                .vt-modal {
+                    width: 100%; max-width: 560px; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px);
+                    display: flex; flex-direction: column; background: #fff; border-radius: 18px;
+                    box-shadow: 0 24px 60px rgba(15,23,42,.35); overflow: hidden;
+                }
+                .vt-head { display: flex; justify-content: space-between; gap: 12px; padding: 16px 18px 12px; border-bottom: 1px solid #eef1f5; }
+                .vt-title { font-weight: 700; font-size: 1rem; color: ${DARK_TEXT}; }
+                .vt-sub { font-size: .74rem; color: #7b8794; margin-top: 2px; }
+                .vt-x { border: 0; background: transparent; color: #94a3b8; width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0; }
+                .vt-x:hover { background: #f1f3f5; color: ${DARK_TEXT}; }
+                .vt-body { padding: 12px 18px; overflow-y: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+                .vt-foot { padding: 12px 18px; border-top: 1px solid #eef1f5; display: flex; justify-content: flex-end; }
+                .vt-empty { text-align: center; color: #94a3b8; font-size: .85rem; padding: 24px 0; }
+                .vt-item {
+                    display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+                    border: 1px solid #eef1f5; border-radius: 12px; background: #fcfdfe;
+                }
+                .vt-item.is-editing { border-color: ${BRAND_BLUE}; background: #f4f9fd; }
+                .vt-item-main { flex: 1; min-width: 0; }
+                .vt-item-title { font-weight: 700; font-size: .85rem; color: ${DARK_TEXT}; }
+                .vt-item-text {
+                    font-size: .76rem; color: #64748b; margin-top: 2px; line-height: 1.4;
+                    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+                }
+                .vt-actions { display: flex; gap: 2px; flex-shrink: 0; }
+                .vt-icon { border: 0; background: transparent; color: #94a3b8; width: 30px; height: 30px; border-radius: 9px; }
+                .vt-icon:hover { background: #eef1f5; color: ${DARK_TEXT}; }
+                .vt-icon-del:hover { background: #fde8e6; color: ${RED}; }
+                .vt-confirm { display: flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: .76rem; color: #64748b; }
+                .vt-form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: #f8fafc; border: 1px solid #e5e9f0; }
+                .vt-form-title { font-weight: 700; font-size: .8rem; color: ${DARK_TEXT}; }
+                .vt-input {
+                    width: 100%; border: 1.5px solid #e5e9f0; border-radius: 10px; padding: 8px 10px; font-size: .85rem;
+                    background: #fff; color: ${DARK_TEXT}; outline: 0; resize: none;
+                }
+                .vt-input:focus { border-color: ${BRAND_BLUE}; box-shadow: 0 0 0 3px ${BRAND_TINT}; }
+                .vt-count { font-size: .68rem; color: #94a3b8; text-align: right; margin-top: -4px; }
+                .vt-btn {
+                    border: 1px solid #e5e9f0; background: #fff; color: ${DARK_TEXT}; border-radius: 10px;
+                    padding: 6px 14px; font-size: .78rem; font-weight: 600;
+                }
+                .vt-btn:hover:not(:disabled) { background: #f6f8fb; }
+                .vt-btn:disabled { opacity: .55; cursor: not-allowed; }
+                .vt-btn-primary { background: ${BRAND_BLUE}; border-color: ${BRAND_BLUE}; color: #fff; }
+                .vt-btn-primary:hover:not(:disabled) { background: ${BRAND_BLUE}; filter: brightness(1.08); }
+                .vt-btn-danger { background: ${RED}; border-color: ${RED}; color: #fff; padding: 3px 10px; }
+                .vt-btn-danger:hover:not(:disabled) { background: ${RED}; filter: brightness(1.08); }
+                .vt-error { color: ${RED}; font-size: .78rem; }
+
+                @media (max-width: 575.98px) {
+                    .vt-overlay { padding: 0; align-items: flex-end; }
+                    .vt-modal { max-width: none; border-radius: 18px 18px 0 0; max-height: 92dvh; }
                 }
             `}</style>
         </div>

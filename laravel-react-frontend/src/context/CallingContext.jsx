@@ -8,7 +8,8 @@
  *   2. Vonage Client SDK session (WebRTC audio, incoming call events)
  *   3. Realtime status events from the backend (Pusher / Laravel Echo)
  *   4. Missed-call list for the top bar
- *   5. Actions used by the UI: makeCall, answerCall, declineCall, endCall,
+ *   5. Voicemail templates (shared list, managed from the Dialer page)
+ *   6. Actions used by the UI: makeCall, answerCall, declineCall, endCall,
  *      toggleMute, dropVoicemail, cancelVoicemailDrop, redial
  *
  * callState.status
@@ -121,6 +122,7 @@ export const CallProvider = ({ children }) => {
     const [showCallWidget, setShowCallWidget] = useState(false);
     const [missedCalls, setMissedCalls] = useState([]);
     const [unreadMissedCount, setUnreadMissedCount] = useState(0);
+    const [voicemailTemplates, setVoicemailTemplates] = useState([]); // [{ id, title, body }]
 
     /* ---------- SDK / infrastructure refs ---------- */
     const voiceAppRef = useRef(null);               // Vonage client session
@@ -236,6 +238,24 @@ export const CallProvider = ({ children }) => {
         api.get('/user')
             .then(res => { currentUserIdRef.current = res.data?.id ?? null; })
             .catch(() => {});
+    }, []);
+
+    /* ================================================================== */
+    /* Voicemail templates                                                 */
+    /* ================================================================== */
+
+    /** Loads the shared templates. Called on start and after the Dialer page edits them. */
+    const fetchVoicemailTemplates = async () => {
+        try {
+            const res = await api.get('/communications/voicemail-templates');
+            if (isMountedRef.current) setVoicemailTemplates(res.data?.data || []);
+        } catch (e) {
+            console.error('Voicemail templates fetch error:', e);
+        }
+    };
+
+    useEffect(() => {
+        fetchVoicemailTemplates();
     }, []);
 
     /* ================================================================== */
@@ -821,6 +841,8 @@ export const CallProvider = ({ children }) => {
             redial,
             dismissEnded,
             // voicemail
+            voicemailTemplates,
+            fetchVoicemailTemplates,
             dropVoicemail,
             cancelVoicemailDrop,
             // missed calls
