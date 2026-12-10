@@ -427,6 +427,9 @@ class SmsCommunicationController extends Controller
                 [
                     "action"   => "connect",
                     "from"     => $callerId,
+                    // US carriers (T-Mobile etc.) call ko 0.3s me khud "answer" kar dete hain jab voicemail chalta hai.
+                    // Machine detection se pata chalta hai ke jawab insaan ne diya ya voicemail ne.
+                    "advancedMachineDetection" => ["behavior" => "continue", "mode" => "default"],
                     "endpoint" => [
                         [
                             "type"   => "phone",
@@ -505,6 +508,20 @@ class SmsCommunicationController extends Controller
         $to               = (string) ($data['to'] ?? '');
         $from             = (string) ($data['from'] ?? '');
 
+        // Machine detection result (outbound): jawab voicemail ne diya -> "Answered" na dikhao
+        $subState = strtolower(trim((string) ($data['sub_state'] ?? '')));
+        $amdType  = strtolower(trim((string) ($data['type'] ?? '')));
+        if ($conversationUuid && ($status === 'machine' || $amdType === 'machine' || $subState === 'beep_start')) {
+            \Illuminate\Support\Facades\Cache::put("amd_machine_{$conversationUuid}", 1, 600);
+            $mLog = \App\Models\CallLog::where('conversation_uuid', $conversationUuid)->first();
+            if ($mLog && $mLog->direction === 'outbound' && $mLog->status !== 'voicemail') {
+                $mLog->answered_at = null;
+                $mLog->status      = 'no-answer';
+                $mLog->save();
+            }
+            return response()->json([], 200);
+        }
+
         if (!$conversationUuid || !$status) {
             return response()->json([], 200);
         }
@@ -523,7 +540,7 @@ class SmsCommunicationController extends Controller
 
             if ($log->direction === 'outbound') {
                 if (!$isAgentAppLeg && $direction === 'outbound') {
-                    if ($status === 'answered' && !$log->answered_at) {
+                    if ($status === 'answered' && !$log->answered_at && !\Illuminate\Support\Facades\Cache::has("amd_machine_{$conversationUuid}")) {
                         $log->answered_at = now();
                         $log->status      = 'answered';
                         $log->is_seen     = true;
