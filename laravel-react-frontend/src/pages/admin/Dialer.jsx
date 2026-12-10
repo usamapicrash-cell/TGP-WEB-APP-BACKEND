@@ -153,15 +153,15 @@ const getInitials = (name) => {
 
 /* ---------------- Skeleton row for loading state ---------------- */
 const LogRowSkeleton = () => (
-    <div className="d-flex align-items-center gap-3 px-3 py-2">
-        <div className="skeleton-box flex-shrink-0" style={{ width: '36px', height: '36px', borderRadius: '50%' }} />
+    <div className="d-flex align-items-center gap-3 px-3 py-3">
+        <div className="skeleton-box flex-shrink-0" style={{ width: '40px', height: '40px', borderRadius: '50%' }} />
         <div className="flex-grow-1">
             <div className="skeleton-box mb-2" style={{ width: '45%', height: '12px' }} />
-            {/*<div className="skeleton-box" style={{ width: '30%', height: '10px' }} />*/}
+            <div className="skeleton-box" style={{ width: '30%', height: '10px' }} />
         </div>
         <div className="text-end">
             <div className="skeleton-box mb-2" style={{ width: '52px', height: '10px', marginLeft: 'auto' }} />
-            {/*<div className="skeleton-box" style={{ width: '30px', height: '10px', marginLeft: 'auto' }} />*/}
+            <div className="skeleton-box" style={{ width: '30px', height: '10px', marginLeft: 'auto' }} />
         </div>
     </div>
 );
@@ -371,8 +371,8 @@ const CallLogPanel = ({ refreshToken, onRedial }) => {
                     <div className="d-flex align-items-center gap-2">
                         <span className="dl-head-icon"><i className="bi bi-clock-history"></i></span>
                         <div>
-                            <div className="fw-bold" style={{ color: DARK_TEXT, fontSize: '0.9rem', lineHeight: 1.1 }}>Call Log</div>
-                            <div className="text-muted" style={{ fontSize: '0.68rem' }}>Recent activity</div>
+                            <div className="fw-bold" style={{ color: DARK_TEXT, fontSize: '0.95rem', lineHeight: 1.1 }}>Call Log</div>
+                            <div className="text-muted" style={{ fontSize: '0.7rem' }}>Recent activity</div>
                         </div>
                     </div>
 
@@ -420,7 +420,7 @@ const CallLogPanel = ({ refreshToken, onRedial }) => {
 
             {/* ---------- List ---------- */}
             <div className="dl-log-body">
-                {loading && [...Array(12)].map((_, i) => <LogRowSkeleton key={i} />)}
+                {loading && [...Array(6)].map((_, i) => <LogRowSkeleton key={i} />)}
 
                 {/* Empty / Error State */}
                 {!loading && logs.length === 0 && (
@@ -449,6 +449,7 @@ const CallLogPanel = ({ refreshToken, onRedial }) => {
                             const name = log.client_name || log.name;
                             const initials = getInitials(name);
                             const hasVoicemail = Boolean(log.has_voicemail || log.voicemail_url);
+                            const vmSent = isOutbound && Boolean(log.vm_sent_at);
                             const isUnseen = log.is_seen === false && !isOutbound;
                             const isSelected = selected.has(log.id);
 
@@ -483,6 +484,7 @@ const CallLogPanel = ({ refreshToken, onRedial }) => {
                                             <div className="d-flex align-items-center gap-2">
                                                 <span className="dl-name text-truncate">{name || number}</span>
                                                 {hasVoicemail && <span className="dl-vm-pill"><i className="bi bi-voicemail"></i> Voicemail</span>}
+                                                {vmSent && <span className="dl-vm-pill dl-vm-sent"><i className="bi bi-send-check"></i> Voicemail sent</span>}
                                             </div>
                                             <div className="dl-sub text-truncate">
                                                 <i className={`bi ${isOutbound ? 'bi-arrow-up-right' : 'bi-arrow-down-left'}`}></i>
@@ -521,6 +523,14 @@ const CallLogPanel = ({ refreshToken, onRedial }) => {
                                             </button>
                                         )}
                                     </div>
+
+                                    {/* Jo voicemail humne client ko chhoda uska text */}
+                                    {vmSent && (
+                                        <div className="dl-vm-panel dl-vm-panel-sent" onClick={(e) => e.stopPropagation()}>
+                                            <div className="dl-vm-sent-title"><i className="bi bi-voicemail"></i> You left this voicemail{log.vm_sent_at ? ` · ${formatTimeOnly(log.vm_sent_at)}` : ''}</div>
+                                            <div className="dl-vm-sent-text">{log.vm_sent_message || 'Default voicemail message'}</div>
+                                        </div>
+                                    )}
 
                                     {/* Voicemail audio (sirf jis call ka voicemail ho) */}
                                     {hasVoicemail && (
@@ -661,12 +671,12 @@ const Dialer = () => {
     }, [localDigits, valid, isBusy, clientName, countryCodeOn]);
 
     return (
-        <div className="dl-page container-fluid px-3 py-2 px-md-0 py-md-3">
+        <div className="dl-page container-fluid">
             {/* ---------------- Page header ---------------- */}
-            <div className="dl-head d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+            <div className="dl-top d-flex align-items-center justify-content-between flex-wrap gap-2">
                 <div>
-                    {/*<h5 className="fw-bold mb-0" style={{ color: DARK_TEXT }}>Dialer</h5>*/}
-                    {/*<p className="text-muted mb-0 dl-head-sub">Enter a number to dial — your call log updates automatically</p>*/}
+                    <h5 className="fw-bold mb-0" style={{ color: DARK_TEXT }}>Dialer</h5>
+                    <p className="text-muted mb-0" style={{ fontSize: '0.76rem' }}>Enter a number to dial — your call log updates automatically</p>
                 </div>
                 <span className={`dl-status-chip ${isBusy ? 'busy' : ''}`}>
                     <span className="dl-status-dot" />
@@ -674,11 +684,11 @@ const Dialer = () => {
                 </span>
             </div>
 
-            <div className="row g-3 dl-main-row">
+            <div className="row g-3 dl-grid">
                 {/* ---------------- Dialer Column ---------------- */}
                 <div className="col-12 col-lg-5 col-xl-4">
                     <div className="dl-card dl-dialer mx-auto">
-                        <div className="p-3">
+                        <div className="dl-dialer-inner">
                             {/* Top row: label + country code switch */}
                             <div className="d-flex align-items-center justify-content-between mb-2">
                                 <span className="dl-label">New call</span>
@@ -720,7 +730,7 @@ const Dialer = () => {
                                 </button>
                             </div>
 
-                            <div className="d-flex align-items-center justify-content-between mt-1 mb-2" style={{ minHeight: '18px' }}>
+                            <div className="d-flex align-items-center justify-content-between mt-1 mb-2" style={{ minHeight: '16px' }}>
                                 <span className="dl-hint">
                                     {touched && localDigits && !valid ? (
                                         <span className="text-danger">
@@ -791,41 +801,47 @@ const Dialer = () => {
                 </div>
 
                 {/* ---------------- Call Log Column ---------------- */}
-                <div className="col-12 col-lg-7 col-xl-8">
+                <div className="col-12 col-lg-7 col-xl-8 dl-col-log">
                     <CallLogPanel refreshToken={refreshToken} onRedial={handleRedial} />
                 </div>
             </div>
 
             <style>{`
-                /* ===== Page: ek screen me fit, main scroll nahi ===== */
-                .dl-page {
-                    --dl-offset: 57px; /* top navbar ki height — apne layout ke hisab se adjust karo */
-                    height: calc(100vh - var(--dl-offset));
-                    overflow: hidden;
-                    display: flex; flex-direction: column;
-                    // background-color: #f8f9fa;
+                /* offset = AdminLayout ke top header ki height. Agar neeche thoda scroll bache to is value ko adjust karein. */
+                .dl-page { --dl-offset: 60px; background-color: #f8f9fa; padding: 14px 18px; min-height: 100%; }
+                .dl-top { margin-bottom: 12px; }
+
+                /* ===== Desktop: ek screen me fit, page scroll nahi ===== */
+                @media (min-width: 992px) {
+                    .dl-page { height: calc(100vh - var(--dl-offset)); display: flex; flex-direction: column; overflow: hidden; }
+                    .dl-grid { flex: 1 1 0; min-height: 0; }
+                    .dl-col-log { display: flex; min-height: 0; }
+                    .dl-col-log > .dl-log-card { flex: 1; min-width: 0; min-height: 0; }
+                    .dl-log-body { flex: 1 1 0; min-height: 0; max-height: none; }
                 }
-                .dl-head { flex-shrink: 0; }
-                .dl-head-sub { font-size: .75rem; }
-                .dl-main-row { flex: 1; min-height: 0; }
-                .dl-main-row > div { height: 100%; min-height: 0; }
+                /* Bohat chhoti height par clipping se behtar hai ke page scroll ho */
+                @media (min-width: 992px) and (max-height: 640px) {
+                    .dl-page { height: auto; min-height: calc(100vh - var(--dl-offset)); overflow: visible; }
+                    .dl-log-body { flex: none; max-height: 420px; }
+                }
 
                 /* ===== Cards ===== */
                 .dl-card {
-                    background: #fff; border: 1px solid #eef1f5; border-radius: 18px;
-                    box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05);
+                    background: #fff; border: 1px solid #eef1f5; border-radius: 16px;
+                    box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 6px 18px rgba(16,24,40,.05);
                     overflow: hidden;
                 }
-                .dl-dialer { max-width: 380px; width: 100%; max-height: 100%; overflow-y: auto; }
-                .dl-label { font-size: .68rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8; }
+                .dl-dialer { max-width: 360px; width: 100%; }
+                .dl-dialer-inner { padding: 14px 16px 16px; }
+                .dl-label { font-size: .66rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8; }
 
                 /* ===== Status chip ===== */
                 .dl-status-chip {
-                    display: inline-flex; align-items: center; gap: 8px;
-                    padding: 4px 12px; border-radius: 999px; font-size: .75rem; font-weight: 600;
+                    display: inline-flex; align-items: center; gap: 7px;
+                    padding: 4px 12px; border-radius: 999px; font-size: .74rem; font-weight: 600;
                     background: #e8f6e6; color: ${GREEN}; border: 1px solid #cfeccb;
                 }
-                .dl-status-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+                .dl-status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
                 .dl-status-chip.busy { background: #fff3e0; color: #ef6c00; border-color: #ffe0b2; }
                 .dl-status-chip.busy .dl-status-dot { animation: dl-blink 1.1s infinite; }
                 @keyframes dl-blink { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
@@ -833,13 +849,13 @@ const Dialer = () => {
                 /* ===== +1 switch ===== */
                 .dl-cc-toggle {
                     position: relative; display: inline-flex; align-items: center; justify-content: flex-end;
-                    width: 54px; height: 26px; padding: 0 9px; border: 0; border-radius: 999px;
-                    background: #e5e9f0; color: #64748b; font-size: .7rem; font-weight: 700;
+                    width: 52px; height: 24px; padding: 0 9px; border: 0; border-radius: 999px;
+                    background: #e5e9f0; color: #64748b; font-size: .68rem; font-weight: 700;
                     transition: background-color .2s ease, color .2s ease;
                 }
                 .dl-cc-toggle.on { background: ${BRAND_BLUE}; color: #fff; justify-content: flex-start; }
                 .dl-cc-knob {
-                    position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%;
+                    position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
                     background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s ease;
                 }
                 .dl-cc-toggle.on .dl-cc-knob { transform: translateX(28px); }
@@ -847,56 +863,56 @@ const Dialer = () => {
 
                 /* ===== Number display ===== */
                 .dl-display {
-                    display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+                    display: flex; align-items: center; gap: 6px; padding: 6px 10px;
                     background: #f8fafc; border: 1.5px solid #e5e9f0; border-radius: 14px;
                     transition: border-color .2s ease, box-shadow .2s ease;
                 }
                 .dl-display:focus-within { border-color: ${BRAND_BLUE}; box-shadow: 0 0 0 3px ${BRAND_TINT}; }
                 .dl-display.valid { border-color: #b7e2b2; }
                 .dl-display.invalid { border-color: #f1b5b0; }
-                .dl-prefix { font-size: 1.15rem; font-weight: 700; color: #b0b9c6; flex-shrink: 0; }
+                .dl-prefix { font-size: 1.1rem; font-weight: 700; color: #b0b9c6; flex-shrink: 0; }
                 .dl-number-input {
                     flex: 1; min-width: 0; border: 0; background: transparent; outline: 0; text-align: center;
                     font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700;
-                    font-size: clamp(1rem, 3.5vw, 1.35rem); letter-spacing: .02em; color: ${DARK_TEXT};
+                    font-size: clamp(1rem, 3.6vw, 1.3rem); letter-spacing: .02em; color: ${DARK_TEXT};
                 }
                 .dl-number-input::placeholder { color: #b8c0cc; font-weight: 600; }
                 .dl-backspace {
-                    border: 0; background: transparent; color: #94a3b8; width: 30px; height: 30px; border-radius: 50%;
-                    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+                    border: 0; background: transparent; color: #94a3b8; width: 28px; height: 28px; border-radius: 50%;
+                    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: .9rem;
                 }
                 .dl-backspace:hover { background: #e9edf3; color: ${DARK_TEXT}; }
                 .dl-hint { font-size: .7rem; }
 
                 /* ===== Client name ===== */
                 .dl-name-field {
-                    display: flex; align-items: center; gap: 10px; padding: 0 12px; height: 36px;
-                    background: #f8fafc; border: 1.5px solid transparent; border-radius: 12px; color: #94a3b8;
+                    display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 36px;
+                    background: #f8fafc; border: 1.5px solid transparent; border-radius: 11px; color: #94a3b8;
                 }
                 .dl-name-field:focus-within { border-color: ${BRAND_BLUE}; background: #fff; }
                 .dl-name-field input {
-                    flex: 1; border: 0; outline: 0; background: transparent; font-size: .82rem; color: ${DARK_TEXT};
+                    flex: 1; border: 0; outline: 0; background: transparent; font-size: .8rem; color: ${DARK_TEXT};
                 }
 
-                /* ===== Keypad ===== */
+                /* ===== Keypad (height screen ke hisab se shrink hoti hai) ===== */
                 .dl-keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
                 .dl-key {
-                    height: clamp(38px, 6.4vh, 50px); border-radius: 14px; background: #fff; border: 1px solid #e5e9f0;
+                    height: clamp(38px, 6.2vh, 52px); border-radius: 13px; background: #fff; border: 1px solid #e5e9f0;
                     box-shadow: 0 1px 2px rgba(16,24,40,.04);
-                    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+                    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
                     color: ${DARK_TEXT}; transition: background-color .12s ease, transform .08s ease, box-shadow .12s ease;
                 }
                 .dl-key:hover:not(:disabled) { background: #f1f5f9; box-shadow: 0 2px 6px rgba(16,24,40,.08); }
                 .dl-key:active:not(:disabled) { transform: scale(.95); background: #e2e8f0; }
                 .dl-key:disabled { opacity: .5; }
                 .dl-key-digit { font-size: 1.1rem; font-weight: 600; line-height: 1; }
-                .dl-key-sub { font-size: .48rem; letter-spacing: .12em; color: #94a3b8; line-height: 1; min-height: 7px; }
+                .dl-key-sub { font-size: .46rem; letter-spacing: .12em; color: #94a3b8; line-height: 1; min-height: 7px; }
 
                 /* ===== Call button ===== */
                 .dl-call-btn {
-                    width: 100%; height: 44px; border: 0; border-radius: 14px; color: #fff;
+                    width: 100%; height: 44px; border: 0; border-radius: 13px; color: #fff;
                     font-weight: 700; font-size: .95rem; letter-spacing: .02em;
-                    display: flex; align-items: center; justify-content: center; gap: 10px;
+                    display: flex; align-items: center; justify-content: center; gap: 8px;
                     box-shadow: 0 6px 14px rgba(16,24,40,.14); transition: transform .1s ease, filter .15s ease, background-color .2s ease;
                 }
                 .dl-call-btn:hover:not(:disabled) { filter: brightness(1.06); }
@@ -904,82 +920,86 @@ const Dialer = () => {
                 .dl-call-btn:disabled { box-shadow: none; cursor: not-allowed; }
 
                 /* ===== Call log ===== */
-                .dl-log-card { display: flex; flex-direction: column; height: 90%; }
+                .dl-log-card { display: flex; flex-direction: column; }
                 .dl-log-head {
-                    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-                    padding: 10px 16px; border-bottom: 1px solid #eef1f5; background: #fff; flex-shrink: 0;
+                    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+                    padding: 10px 14px; border-bottom: 1px solid #eef1f5; background: #fff;
                 }
                 .dl-select-head { background: #eef4fb; }
                 .dl-head-icon {
-                    width: 34px; height: 34px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center;
-                    background: ${BRAND_TINT}; color: ${BRAND_BLUE}; font-size: 1rem;
+                    width: 32px; height: 32px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center;
+                    background: ${BRAND_TINT}; color: ${BRAND_BLUE}; font-size: .95rem;
                 }
-                .dl-segment { display: inline-flex; gap: 4px; padding: 3px; background: #f1f3f5; border-radius: 12px; }
+                .dl-segment { display: inline-flex; gap: 3px; padding: 3px; background: #f1f3f5; border-radius: 10px; }
                 .dl-seg-btn {
-                    display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: #6c757d;
-                    padding: 5px 12px; border-radius: 9px; font-size: .76rem; font-weight: 600; transition: all .15s ease;
+                    display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: #6c757d;
+                    padding: 4px 10px; border-radius: 8px; font-size: .74rem; font-weight: 600; transition: all .15s ease;
                 }
                 .dl-seg-btn:hover:not(.active) { color: ${DARK_TEXT}; }
                 .dl-seg-btn.active { background: ${BRAND_BLUE}; color: #fff; box-shadow: 0 2px 6px rgba(43,58,103,.3); }
                 .dl-seg-badge {
-                    background: ${RED}; color: #fff; border-radius: 999px; font-size: .6rem; font-weight: 700;
-                    min-width: 18px; height: 18px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center;
+                    background: ${RED}; color: #fff; border-radius: 999px; font-size: .58rem; font-weight: 700;
+                    min-width: 16px; height: 16px; padding: 0 4px; display: inline-flex; align-items: center; justify-content: center;
                 }
                 .dl-seg-btn.active .dl-seg-badge { background: #fff; color: ${RED}; }
                 .dl-icon-btn {
-                    width: 32px; height: 32px; border: 0; border-radius: 10px; background: transparent; color: #64748b;
+                    width: 30px; height: 30px; border: 0; border-radius: 9px; background: transparent; color: #64748b;
                     display: inline-flex; align-items: center; justify-content: center;
                 }
                 .dl-icon-btn:hover:not(:disabled) { background: #f1f3f5; color: ${DARK_TEXT}; }
                 .dl-icon-btn:disabled { opacity: .4; }
 
-                /* List: card ki poori height, andar apna scroll */
-                .dl-log-body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 6px; }
+                /* mobile/tablet default (desktop par upar media query override karti hai) */
+                .dl-log-body { overflow-y: auto; max-height: 480px; min-height: 260px; padding-bottom: 6px; }
                 .dl-day {
-                    position: sticky; top: 0; z-index: 2; padding: 8px 18px 4px; background: rgba(255,255,255,.95);
-                    backdrop-filter: blur(4px); font-size: .66rem; font-weight: 700; letter-spacing: .08em;
+                    position: sticky; top: 0; z-index: 2; padding: 7px 14px 4px; background: rgba(255,255,255,.95);
+                    backdrop-filter: blur(4px); font-size: .64rem; font-weight: 700; letter-spacing: .08em;
                     text-transform: uppercase; color: #94a3b8;
                 }
 
                 .dl-row {
-                    position: relative; margin: 1px 10px; padding: 7px 12px; border-radius: 12px; cursor: pointer;
+                    position: relative; margin: 1px 8px; padding: 7px 10px; border-radius: 12px; cursor: pointer;
                     transition: background-color .15s ease;
                 }
                 .dl-row:hover { background: #f6f8fb; }
                 .dl-row.selected { background: #e7f1fb; }
                 .dl-row.unseen { background: #fff7f5; }
                 .dl-row.unseen::before {
-                    content: ''; position: absolute; left: -4px; top: 12px; bottom: 12px; width: 3px; border-radius: 3px; background: ${RED};
+                    content: ''; position: absolute; left: -4px; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: ${RED};
                 }
                 .dl-avatar {
-                    position: relative; flex-shrink: 0; width: 38px; height: 38px; border-radius: 50%;
-                    background: ${BRAND_TINT}; color: ${BRAND_BLUE}; font-weight: 700; font-size: .8rem;
+                    position: relative; flex-shrink: 0; width: 36px; height: 36px; border-radius: 50%;
+                    background: ${BRAND_TINT}; color: ${BRAND_BLUE}; font-weight: 700; font-size: .78rem;
                     display: inline-flex; align-items: center; justify-content: center;
                 }
-                .dl-avatar i.bi-person-fill { font-size: 1.05rem; }
+                .dl-avatar i.bi-person-fill { font-size: 1rem; }
                 .dl-avatar-badge {
-                    position: absolute; right: -3px; bottom: -3px; width: 17px; height: 17px; border-radius: 50%;
-                    border: 2px solid #fff; color: #fff; font-size: .48rem;
+                    position: absolute; right: -3px; bottom: -3px; width: 16px; height: 16px; border-radius: 50%;
+                    border: 2px solid #fff; color: #fff; font-size: .45rem;
                     display: inline-flex; align-items: center; justify-content: center;
                 }
-                .dl-name { font-weight: 600; font-size: .88rem; color: ${DARK_TEXT}; }
+                .dl-name { font-weight: 600; font-size: .85rem; color: ${DARK_TEXT}; }
                 .dl-row.unseen .dl-name { font-weight: 700; }
                 .dl-vm-pill {
-                    display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
-                    background: #f3e8ff; color: ${PURPLE}; font-size: .6rem; font-weight: 700; white-space: nowrap;
+                    display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px;
+                    background: #f3e8ff; color: ${PURPLE}; font-size: .58rem; font-weight: 700; white-space: nowrap;
                 }
-                .dl-sub { font-size: .72rem; color: #7b8794; display: flex; align-items: center; gap: 6px; margin-top: 1px; }
-                .dl-sub i { font-size: .68rem; color: #94a3b8; }
+                .dl-vm-sent { background: #dcfce7; color: #15803d; }
+                .dl-vm-panel-sent { background: #f0fdf4; border-color: #bbf7d0; }
+                .dl-vm-sent-title { font-size: .62rem; font-weight: 700; color: #15803d; }
+                .dl-vm-sent-text { font-size: .72rem; color: #334155; margin-top: 2px; white-space: normal; }
+                .dl-sub { font-size: .7rem; color: #7b8794; display: flex; align-items: center; gap: 5px; margin-top: 1px; }
+                .dl-sub i { font-size: .65rem; color: #94a3b8; }
                 .dl-dot { color: #cbd5e1; }
-                .dl-time { font-size: .76rem; font-weight: 600; color: ${DARK_TEXT}; }
-                .dl-duration { font-size: .68rem; color: #94a3b8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-                .dl-duration i { font-size: .62rem; }
+                .dl-time { font-size: .74rem; font-weight: 600; color: ${DARK_TEXT}; }
+                .dl-duration { font-size: .66rem; color: #94a3b8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+                .dl-duration i { font-size: .6rem; }
                 .dl-vm-panel {
-                    margin: 8px 0 2px 50px; padding: 6px 10px; background: #faf5ff; border: 1px solid #efe1ff; border-radius: 12px;
+                    margin: 6px 0 2px 48px; padding: 5px 8px; background: #faf5ff; border: 1px solid #efe1ff; border-radius: 10px;
                 }
                 .dl-row-del {
                     flex-shrink: 0; width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: #94a3b8;
-                    opacity: 0; display: inline-flex; align-items: center; justify-content: center;
+                    opacity: 0; display: inline-flex; align-items: center; justify-content: center; font-size: .85rem;
                     transition: opacity .15s ease, background-color .15s ease, color .15s ease;
                 }
                 .dl-row:hover .dl-row-del { opacity: 1; }
@@ -987,26 +1007,25 @@ const Dialer = () => {
                 @media (hover: none) { .dl-row-del { opacity: 1; } }
 
                 .dl-empty {
-                    min-height: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
-                    text-align: center; padding: 24px; gap: 4px;
+                    min-height: 240px; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+                    text-align: center; padding: 20px; gap: 3px;
                 }
                 .dl-empty-icon {
-                    width: 56px; height: 56px; border-radius: 50%; background: #f1f5f9; color: #94a3b8;
-                    display: inline-flex; align-items: center; justify-content: center; font-size: 1.4rem; margin-bottom: 8px;
+                    width: 54px; height: 54px; border-radius: 50%; background: #f1f5f9; color: #94a3b8;
+                    display: inline-flex; align-items: center; justify-content: center; font-size: 1.4rem; margin-bottom: 6px;
                 }
                 .dl-log-foot {
-                    padding: 7px 18px; border-top: 1px solid #eef1f5; font-size: .68rem; color: #94a3b8; text-align: center; background: #fcfdfe;
-                    flex-shrink: 0;
+                    padding: 6px 14px; border-top: 1px solid #eef1f5; font-size: .66rem; color: #94a3b8; text-align: center; background: #fcfdfe;
                 }
 
                 /* ===== Toast ===== */
                 .dl-toast {
-                    position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); z-index: 5;
-                    display: flex; align-items: center; gap: 14px; padding: 9px 18px; border-radius: 999px;
-                    color: #fff; font-size: .8rem; white-space: nowrap; box-shadow: 0 8px 20px rgba(0,0,0,.25);
+                    position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 5;
+                    display: flex; align-items: center; gap: 12px; padding: 7px 16px; border-radius: 999px;
+                    color: #fff; font-size: .76rem; white-space: nowrap; box-shadow: 0 8px 20px rgba(0,0,0,.25);
                     animation: dl-pop .2s ease;
                 }
-                .dl-toast-undo { border: 0; background: transparent; color: #7dd3fc; font-weight: 700; font-size: .8rem; padding: 0; }
+                .dl-toast-undo { border: 0; background: transparent; color: #7dd3fc; font-weight: 700; font-size: .76rem; padding: 0; }
                 @keyframes dl-pop { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
                 .spin { animation: spin-anim 0.8s linear infinite; }
@@ -1019,20 +1038,12 @@ const Dialer = () => {
                 }
                 @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
 
-                /* ===== Tablet / mobile: normal page scroll wapas ===== */
-                @media (max-width: 991.98px) {
-                    .dl-page { height: auto; overflow: visible; }
-                    .dl-main-row > div { height: auto; }
-                    .dl-dialer { max-height: none; overflow: visible; }
-                    .dl-log-card { height: 560px; }
-                }
-
                 @media (max-width: 575.98px) {
-                    .dl-log-head { padding: 10px 12px; }
+                    .dl-page { padding: 12px; }
+                    .dl-log-head { padding: 10px; }
                     .dl-segment { width: 100%; order: 3; }
-                    .dl-seg-btn { flex: 1; justify-content: center; padding: 6px 6px; }
+                    .dl-seg-btn { flex: 1; justify-content: center; padding: 5px 6px; }
                     .dl-vm-panel { margin-left: 0; }
-                    .dl-key { height: 48px; }
                 }
             `}</style>
         </div>

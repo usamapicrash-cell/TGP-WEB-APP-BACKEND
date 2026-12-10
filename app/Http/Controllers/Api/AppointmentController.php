@@ -431,7 +431,7 @@ class AppointmentController extends Controller
             // SMS Alert on Delete
             $clientPhone = $lead->phone ?? $lead->client_phone ?? null;
             if ($clientPhone) {
-                $messageText = "Hello {$lead->client_name}, your Site Visit '{$title}' on {$dateFormatted} at {$timeFormatted} has been cancelled. Contact us for re-scheduling.";
+                $messageText = "The Glass People: Hello {$lead->client_name}, your site visit '{$title}' on {$dateFormatted} at {$timeFormatted} has been cancelled. Contact us to reschedule. Reply STOP to opt out.";
                 $this->sendRawSms($clientPhone, $messageText);
             }
 
@@ -597,7 +597,7 @@ class AppointmentController extends Controller
             $formattedDate = date('d M Y', strtotime($appointment->date));
             $formattedTime = date('h:i A', strtotime($appointment->time));
 
-            $messageText = "Hello {$clientName}, your Site Visit has been {$kind} for {$formattedDate} at {$formattedTime}. Please review and confirm or leave a note here: {$approvalLink}";
+            $messageText = "The Glass People: Hello {$clientName}, your site visit has been {$kind} for {$formattedDate} at {$formattedTime}. Confirm or leave a note: {$approvalLink} Reply STOP to opt out.";
 
             SmsSender::send($phone, $messageText);
         } catch (\Throwable $e) {

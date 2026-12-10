@@ -398,6 +398,12 @@ class SmsCommunicationController extends Controller
 
         $toHttpsUrl = fn (string $path): string => $this->webhookUrl($path);
 
+        // Virtual test phone: doosra Vonage number "client ka phone" ban kar jawab deta hai (sirf jab VONAGE_TEST_NUMBER set ho)
+        $testNumber = preg_replace('/\D/', '', (string) config('services.vonage.test_number'));
+        if ($testNumber !== '' && empty($customData['number']) && preg_replace('/\D/', '', (string) $toNumber) === $testNumber) {
+            return response()->json(\App\Http\Controllers\Api\TestPhoneController::answerNcco());
+        }
+
         // -------------------------------------------------------------
         // CASE 1: OUTBOUND CALL (React App -> External Phone Number)
         // -------------------------------------------------------------
@@ -810,6 +816,34 @@ class SmsCommunicationController extends Controller
             ->header('Content-Type', 'audio/mpeg');
     }
 
+    // Call log me "voicemail bheja gaya" + message ka text save karo (migration na chali ho to chupchap skip)
+    private function markVoicemailSent(?string $conversationUuid, ?string $phone, string $message): void
+    {
+        try {
+            $table = (new \App\Models\CallLog)->getTable();
+            $query = \Illuminate\Support\Facades\DB::table($table)->where('direction', 'outbound');
+
+            if ($conversationUuid) {
+                $query->where('conversation_uuid', $conversationUuid);
+            } elseif ($phone) {
+                $last10 = substr(preg_replace('/\D/', '', $phone), -10);
+                $id = \Illuminate\Support\Facades\DB::table($table)
+                    ->where('direction', 'outbound')
+                    ->where('phone_number', 'like', '%' . $last10)
+                    ->orderByDesc('id')
+                    ->value('id');
+                if (!$id) return;
+                $query = \Illuminate\Support\Facades\DB::table($table)->where('id', $id);
+            } else {
+                return;
+            }
+
+            $query->update(['vm_sent_at' => now(), 'vm_sent_message' => $message]);
+        } catch (\Throwable $e) {
+            \Log::warning('markVoicemailSent skipped: ' . $e->getMessage());
+        }
+    }
+
     // Armed voicemail drop (beep ka intezar) cancel
     public function cancelVoicemailDrop(Request $request)
     {
@@ -932,6 +966,7 @@ class SmsCommunicationController extends Controller
                 // Voicemail drop ka matlab hai insaan ne call nahi uthayi (carrier voicemail ne uthayi) -> log "No answer" karo.
                 // (Machine detection event aane se pehle drop ho jaye to bhi log sahi rahe.)
                 if ($response->successful() && $conversationUuid) {
+                    $this->markVoicemailSent($conversationUuid, null, $message);
                     \Illuminate\Support\Facades\Cache::put("amd_machine_{$conversationUuid}", 1, 600);
                     \App\Models\CallLog::where('conversation_uuid', $conversationUuid)
                         ->where('direction', 'outbound')
@@ -977,6 +1012,10 @@ class SmsCommunicationController extends Controller
                             ['action' => 'talk', 'text' => $message, 'language' => 'en-US', 'voiceName' => 'Joanna'],
                         ],
                     ]);
+
+                if ($response->successful()) {
+                    $this->markVoicemailSent(null, $digits, $message);
+                }
 
                 \Log::info('Voicemail drop (new call) response', [
                     'status' => $response->status(),
