@@ -525,6 +525,8 @@ class SmsCommunicationController extends Controller
             \Illuminate\Support\Facades\Cache::put("amd_machine_{$conversationUuid}", 1, 600);
             if ($subState === 'beep_start') {
                 \Illuminate\Support\Facades\Cache::put("amd_beep_{$conversationUuid}", 1, 600);
+                // Remember when the beep happened, so we can tell if staff spoke into the voicemail afterwards
+                \Illuminate\Support\Facades\Cache::put("amd_beep_at_{$conversationUuid}", time(), 600);
             }
             $mLog = \App\Models\CallLog::where('conversation_uuid', $conversationUuid)->first();
             if ($mLog && $mLog->direction === 'outbound' && $mLog->status !== 'voicemail') {
@@ -573,6 +575,15 @@ class SmsCommunicationController extends Controller
                         $log->status = $status;
                     }
                     $log->save();
+
+                    // Call ended after the voicemail beep and no typed message was played:
+                    // staff spoke into the voicemail themselves, so show it in the call log.
+                    if (in_array($status, $endStates, true) && empty($log->vm_sent_at)) {
+                        $beepAt = \Illuminate\Support\Facades\Cache::get("amd_beep_at_{$conversationUuid}");
+                        if ($beepAt && (time() - (int) $beepAt) >= 4) {
+                            $this->markVoicemailSent($conversationUuid, null, 'Live voice message (spoken by staff)');
+                        }
+                    }
                 } elseif (in_array($status, $endStates, true) && !$log->answered_at && in_array($log->status, ['started', 'ringing'], true)) {
                     $log->ended_at = $log->ended_at ?? now();
                     $log->status   = 'cancelled';

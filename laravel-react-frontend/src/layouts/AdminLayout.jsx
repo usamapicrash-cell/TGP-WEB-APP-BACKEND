@@ -978,7 +978,7 @@ const AdminLayout = () => {
                 }
 
                 @media (max-width: 575.98px) {
-                    .tgp-page-title { font-size: 0.95rem; }
+                    .tgp-page-title { font-size: 0.95rem; display:none; }
                     .tgp-topbar-dropdown {
                         position: fixed !important; top: 66px !important; left: 12px !important; right: 12px !important;
                         width: auto !important; max-width: none !important;
