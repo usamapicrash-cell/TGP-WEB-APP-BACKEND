@@ -429,7 +429,7 @@ class SmsCommunicationController extends Controller
                     "from"     => $callerId,
                     // US carriers (T-Mobile etc.) call ko 0.3s me khud "answer" kar dete hain jab voicemail chalta hai.
                     // Machine detection se pata chalta hai ke jawab insaan ne diya ya voicemail ne.
-                    "advancedMachineDetection" => ["behavior" => "continue", "mode" => "default"],
+                    "advancedMachineDetection" => ["behavior" => "continue", "mode" => "default", "beepTimeout" => 45], // beepTimeout 30-120 zaroori (missing hone par Vonage call reject kar deta hai)
                     "endpoint" => [
                         [
                             "type"   => "phone",
