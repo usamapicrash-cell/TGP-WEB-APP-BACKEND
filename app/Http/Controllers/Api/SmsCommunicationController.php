@@ -841,20 +841,39 @@ class SmsCommunicationController extends Controller
                     return response()->json(['success' => false, 'message' => 'Live call leg not found'], 422);
                 }
 
+                // 1) Phone leg ko naye NCCO par transfer: US voice (Joanna) support karta hai aur message khatam hote hi call khud end.
                 $response = Http::withOptions(['verify' => false])
                     ->withToken($jwt)
-                    ->put("https://api.nexmo.com/v1/calls/{$targetUuid}/talk", [
-                        'text'       => $message,
-                        'voice_name' => 'Joanna',
-                        'language'   => 'en-US',
-                        'loop'       => 1,
+                    ->put("https://api.nexmo.com/v1/calls/{$targetUuid}", [
+                        'action'      => 'transfer',
+                        'destination' => [
+                            'type' => 'ncco',
+                            'ncco' => [
+                                ['action' => 'talk', 'text' => $message, 'language' => 'en-US', 'voiceName' => 'Joanna'],
+                            ],
+                        ],
                     ]);
+                \Log::info('Voicemail drop (live transfer) response', ['leg' => $targetUuid, 'status' => $response->status(), 'body' => $response->body()]);
+
+                // 2) Fallback: seedha /talk
+                if (!$response->successful()) {
+                    $response = Http::withOptions(['verify' => false])
+                        ->withToken($jwt)
+                        ->put("https://api.nexmo.com/v1/calls/{$targetUuid}/talk", [
+                            'text'     => $message,
+                            'language' => 'en-US',
+                            'style'    => 0,
+                            'loop'     => 1,
+                        ]);
+                    \Log::info('Voicemail drop (live talk) response', ['leg' => $targetUuid, 'status' => $response->status(), 'body' => $response->body()]);
+                }
 
                 return response()->json([
                     'success'           => $response->successful(),
                     'mode'              => 'live',
                     'estimated_seconds' => $estimatedSeconds,
                     'data'              => $response->json(),
+                    'message'           => $response->successful() ? 'ok' : ($response->json('title') ?? $response->json('detail') ?? 'Vonage rejected the request'),
                 ], $response->successful() ? 200 : 502);
             }
 
