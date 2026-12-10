@@ -655,7 +655,7 @@ export const CallProvider = ({ children }) => {
                 });
                 setCallState(prev => ({ ...prev, vmStatus: 'sent' }));
                 // Message poora chalne do, phir call kaato (pehle 1.5s me hi kat jata tha)
-                const waitMs = ((res.data?.estimated_seconds ?? 15) + 1) * 1000;
+                const waitMs = ((res.data?.estimated_seconds ?? 15) + 4) * 1000;
                 if (vmEndTimerRef.current) clearTimeout(vmEndTimerRef.current);
                 vmEndTimerRef.current = setTimeout(() => { vmEndTimerRef.current = null; endCall(); }, waitMs);
             } else {

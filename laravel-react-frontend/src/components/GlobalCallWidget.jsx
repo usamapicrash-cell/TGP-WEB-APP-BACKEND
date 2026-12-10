@@ -254,7 +254,7 @@ const GlobalCallWidget = () => {
                             {callState.endReason || 'Call ended'} — you can leave a voicemail
                         </p>
                     )}
-                    {vmBusy && <p className="small mb-0" style={{ color: '#fcd34d' }}>Placing voicemail call…</p>}
+                    {vmBusy && <p className="small mb-0" style={{ color: '#fcd34d' }}>Waiting for the beep, then playing your message…</p>}
                     {vmSent && <p className="small mb-0" style={{ color: '#34d399' }}><i className="bi bi-check-circle-fill me-1"></i>{isEnded ? "Voicemail message played to the client's voicemail" : 'Playing your message to the client voicemail…'}</p>}
                     {vmError && <p className="small mb-0" style={{ color: '#fca5a5' }}>Voicemail could not be started, please try again</p>}
                 </div>

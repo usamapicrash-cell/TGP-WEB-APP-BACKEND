@@ -511,8 +511,15 @@ class SmsCommunicationController extends Controller
         // Machine detection result (outbound): jawab voicemail ne diya -> "Answered" na dikhao
         $subState = strtolower(trim((string) ($data['sub_state'] ?? '')));
         $amdType  = strtolower(trim((string) ($data['type'] ?? '')));
+        if ($conversationUuid && $status === 'human') {
+            \Illuminate\Support\Facades\Cache::put("amd_human_{$conversationUuid}", 1, 600);
+            return response()->json([], 200);
+        }
         if ($conversationUuid && ($status === 'machine' || $amdType === 'machine' || $subState === 'beep_start')) {
             \Illuminate\Support\Facades\Cache::put("amd_machine_{$conversationUuid}", 1, 600);
+            if ($subState === 'beep_start') {
+                \Illuminate\Support\Facades\Cache::put("amd_beep_{$conversationUuid}", 1, 600);
+            }
             $mLog = \App\Models\CallLog::where('conversation_uuid', $conversationUuid)->first();
             if ($mLog && $mLog->direction === 'outbound' && $mLog->status !== 'voicemail') {
                 $mLog->answered_at = null;
@@ -689,9 +696,8 @@ class SmsCommunicationController extends Controller
             [
                 "action"       => "record",
                 "beepStart"    => true,
-                "endOnSilence" => 4,
                 "endOnKey"     => "#",
-                "timeOut"      => 120,
+                "timeOut"      => 180, // caller khud cut kare (normal phone voicemail ki tarah); auto-cut sirf 3 min par
                 "format"       => "mp3",
                 "eventMethod"  => "POST",
                 "eventUrl"     => [$recordingUrl],
@@ -858,6 +864,29 @@ class SmsCommunicationController extends Controller
                     return response()->json(['success' => false, 'message' => 'Live call leg not found'], 422);
                 }
 
+                // Normal phone jaisa behavior: client ke voicemail ki greeting poori hone do, BEEP ke baad hi message chalao.
+                //  - beep aa chuka hai            -> foran
+                //  - voicemail detect hua, beep nahi -> beep ka intezar (max ~40s)
+                //  - kuch detect nahi hua         -> ~10s detection ka intezar, phir (insaan maan kar) chalao
+                //  - insaan detect hua            -> foran
+                if ($conversationUuid) {
+                    @set_time_limit(70);
+                    $cache   = \Illuminate\Support\Facades\Cache::getFacadeRoot();
+                    $started = microtime(true);
+                    while (true) {
+                        $waited = microtime(true) - $started;
+                        if ($cache->has("amd_beep_{$conversationUuid}") || $cache->has("amd_human_{$conversationUuid}")) break;
+                        $isMachine = $cache->has("amd_machine_{$conversationUuid}");
+                        if ($isMachine && $waited >= 40) break;
+                        if (!$isMachine && $waited >= 10) break;
+                        usleep(300000);
+                    }
+                    // Beep ke fauran baad message na shuru ho: 1s ka chhota pause
+                    $ssml = '<speak><break time="1s"/>' . htmlspecialchars($message, ENT_XML1) . '</speak>';
+                } else {
+                    $ssml = $message;
+                }
+
                 // 1) Phone leg ko naye NCCO par transfer: US voice (Joanna) support karta hai aur message khatam hote hi call khud end.
                 $response = Http::withOptions(['verify' => false])
                     ->withToken($jwt)
@@ -866,7 +895,7 @@ class SmsCommunicationController extends Controller
                         'destination' => [
                             'type' => 'ncco',
                             'ncco' => [
-                                ['action' => 'talk', 'text' => $message, 'language' => 'en-US', 'voiceName' => 'Joanna'],
+                                ['action' => 'talk', 'text' => $ssml, 'language' => 'en-US', 'voiceName' => 'Joanna'],
                             ],
                         ],
                     ]);
@@ -904,6 +933,7 @@ class SmsCommunicationController extends Controller
                     'success'           => $response->successful(),
                     'mode'              => 'live',
                     'estimated_seconds' => $estimatedSeconds,
+                    'waited_seconds'    => isset($started) ? (int) round(microtime(true) - $started) : 0,
                     'data'              => $response->json(),
                     'message'           => $response->successful() ? 'ok' : ($response->json('title') ?? $response->json('detail') ?? 'Vonage rejected the request'),
                 ], $response->successful() ? 200 : 502);
