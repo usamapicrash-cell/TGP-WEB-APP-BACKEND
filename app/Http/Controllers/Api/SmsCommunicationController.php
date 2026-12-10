@@ -418,7 +418,10 @@ class SmsCommunicationController extends Controller
                 ]
             );
 
-            $callerId = config('services.vonage.voice_from') ?: ($toNumber ?: '13159071112');
+            // ⚠️ Yahan $toNumber DESTINATION hota hai. Usay caller ID banane se from == to ho jata hai aur Vonage
+            // call ko 403 "restricted" se foran reject kar deta hai (log: from=15419085782 to=15419085782).
+            // Hamesha apna Vonage number caller ID rakho.
+            $callerId = preg_replace('/\D/', '', (string) (config('services.vonage.voice_from') ?: '13159071112'));
 
             return response()->json([
                 [
@@ -449,14 +452,16 @@ class SmsCommunicationController extends Controller
             ]
         );
 
-        $fallbackUrl  = $toHttpsUrl('/api/communications/vonage/connect-fallback');
-        $recordingUrl = $toHttpsUrl('/api/communications/vonage/recording');
+        // Connect ke baad "notify" step: connect khatam hote hi (portal ne decline kiya / 20s me answer nahi hua /
+        // agent ne call utha kar baat ki) Vonage hamare after-connect webhook ko hit karta hai aur jo NCCO wahan se
+        // wapas aata hai wohi agla step hota hai. Is tarah voicemail sirf tab chalta hai jab agent ne call answer nahi ki.
+        $afterConnectUrl = $toHttpsUrl('/api/communications/vonage/after-connect');
 
         $connectAction = [
-            "action"      => "connect",
-            "from"        => $fromNumber,
-            "ringTimeout" => 20,
-            "endpoint"    => [
+            "action"   => "connect",
+            "from"     => $fromNumber,
+            "timeout"  => 20, // asli parameter 'timeout' hai (default 60). "ringTimeout" Vonage ignore karta tha.
+            "endpoint" => [
                 [
                     "type" => "app",
                     "user" => "tgp_portal_user",
@@ -464,41 +469,23 @@ class SmsCommunicationController extends Controller
             ],
         ];
 
-        if ($this->isPublicHttps($fallbackUrl)) {
-            $connectAction["eventType"]   = "synchronous";
-            $connectAction["eventMethod"] = "POST";
-            $connectAction["eventUrl"]    = [$fallbackUrl];
-        } else {
-            // Public URL nahi hai -> synchronous eventUrl ke bagair plain connect.
-            // Unanswered/declined par NCCO khud agle actions (talk + record) par chala jata hai.
-            \Log::warning('Vonage: connect-fallback URL is not public https, skipping synchronous eventUrl. Set VONAGE_WEBHOOK_BASE_URL', [
-                'url' => $fallbackUrl,
-            ]);
-        }
-
         $ringbackTone = config('services.vonage.ringback_tone_url');
-        if (!empty($ringbackTone) && $this->isPublicHttps($ringbackTone)) {
-            $connectAction['ringbackTone'] = $ringbackTone;
-        } elseif (!empty($ringbackTone)) {
-            \Log::warning('Vonage: ringback_tone_url is not public https, skipping', ['url' => $ringbackTone]);
+        if (!empty($ringbackTone)) {
+            if ($this->isPublicHttps($ringbackTone) && $this->ringbackUsable($ringbackTone)) {
+                $connectAction['ringbackTone'] = $ringbackTone;
+            } else {
+                // Kharab / 404 ringback file se Vonage ka connect step atak sakta hai (call bas ring hoti rehti hai)
+                \Log::warning('Vonage: ringback_tone_url unusable (not public https, or file not reachable as audio) - skipping', ['url' => $ringbackTone]);
+            }
         }
 
         $ncco = [
             $connectAction,
             [
-                "action"    => "talk",
-                "text"      => "Sorry, no one is available to take your call right now. Please leave a message after the beep, and we will get back to you shortly.",
-                "voiceName" => "Amy",
-            ],
-            [
-                "action"       => "record",
-                "beepStart"    => true,
-                "endOnSilence" => 3,
-                "endOnKey"     => "#",
-                "timeOut"      => 60,
-                "format"       => "mp3",
-                "eventMethod"  => "POST",
-                "eventUrl"     => [$recordingUrl],
+                "action"   => "notify",
+                "payload"  => ["conversation_uuid" => $conversationUuid, "step" => "after_connect"],
+                "eventUrl" => [$afterConnectUrl],
+                "eventMethod" => "POST",
             ],
         ];
 
@@ -631,6 +618,20 @@ class SmsCommunicationController extends Controller
         return str_starts_with($url, 'https://') && !$this->isLocalUrl($url);
     }
 
+    // Ringback file sach me audio ki tarah download hoti hai? (10 min cache, answer webhook ko slow nahi karta)
+    private function ringbackUsable(string $url): bool
+    {
+        return (bool) \Illuminate\Support\Facades\Cache::remember('ringback_ok_' . md5($url), 600, function () use ($url) {
+            try {
+                $r  = Http::timeout(2)->withOptions(['verify' => false])->withHeaders(['Range' => 'bytes=0-1'])->get($url);
+                $ct = strtolower((string) $r->header('Content-Type'));
+                return $r->successful() && (str_contains($ct, 'audio') || str_contains($ct, 'octet-stream'));
+            } catch (\Throwable $e) {
+                return false;
+            }
+        });
+    }
+
     // 1. Helper: Admin JWT generate karne ke liye (recording download & voicemail drop ke liye)
     private function generateAdminJwt(): string
     {
@@ -656,40 +657,46 @@ class SmsCommunicationController extends Controller
         return $dataToSign . '.' . $b64Sig;
     }
 
-    // 2. Portal ne decline kiya / band hai / 20s me answer nahi hua -> Voicemail NCCO
-    //
-    // ⚠️ Yeh eventUrl "synchronous" hai: Vonage har state (started, ringing, answered, completed ...)
-    // par yahan hit karta hai, aur jo NCCO return ho wo call ka flow REPLACE kar deta hai.
-    // - Live states (ringing/answered...) par hamesha [] return karna hai (kuch na badlo).
-    // - Terminal + unanswered par voicemail NCCO return karna hai.
-    // Pehle 'completed' list me nahi tha, is liye portal se decline karne par [] return hota tha
-    // aur client ki call khaali (blank) line par latki reh jati thi.
-    public function voiceConnectFallback(Request $request)
+    // US-style voicemail: greeting (US English voice) -> beep -> record
+    private function voicemailNcco(): array
     {
-        $status           = strtolower(trim((string) $request->input('status', '')));
-        $conversationUuid = $request->input('conversation_uuid');
-        $duration         = (int) $request->input('duration', 0);
+        $recordingUrl = $this->webhookUrl('/api/communications/vonage/recording');
 
-        \Log::info('Vonage Connect Fallback Hit', $request->all());
-
-        $terminalStates = [
-            'timeout', 'failed', 'rejected', 'busy',
-            'unanswered', 'no_answer', 'no-answer',
-            'cancelled', 'canceled', 'declined',
-            'completed',
+        return [
+            [
+                "action"    => "talk",
+                "text"      => "Sorry, we are unable to take your call right now. Please leave a message after the beep, and we will return your call as soon as possible.",
+                "language"  => "en-US",
+                "voiceName" => "Joanna",
+            ],
+            [
+                "action"       => "record",
+                "beepStart"    => true,
+                "endOnSilence" => 4,
+                "endOnKey"     => "#",
+                "timeOut"      => 120,
+                "format"       => "mp3",
+                "eventMethod"  => "POST",
+                "eventUrl"     => [$recordingUrl],
+            ],
         ];
+    }
 
-        if (!in_array($status, $terminalStates, true)) {
-            return response()->json([], 200);
-        }
+    // 2. Connect khatam hone ke baad Vonage yahan aata hai (NCCO "notify" step).
+    //    - Agent ne call answer ki thi  -> [] (call normal khatam)
+    //    - Decline / 20s no answer / app offline -> voicemail NCCO (greeting + beep + record)
+    public function voiceAfterConnect(Request $request)
+    {
+        \Log::info('Vonage After-Connect Hit', $request->all());
+
+        $conversationUuid = $request->input('conversation_uuid') ?: data_get($request->input('payload'), 'conversation_uuid');
 
         $log = $conversationUuid
             ? \App\Models\CallLog::where('conversation_uuid', $conversationUuid)->first()
             : null;
 
-        // Agar agent ne call utha li thi to normal end hai — voicemail nahi chalana
-        $wasAnswered = ($log && $log->answered_at) || $duration > 0;
-        if ($wasAnswered) {
+        // Agent se baat ho chuki hai -> voicemail nahi
+        if ($log && $log->answered_at) {
             return response()->json([], 200);
         }
 
@@ -713,25 +720,17 @@ class SmsCommunicationController extends Controller
                 ]);
         }
 
-        $recordingUrl = $this->webhookUrl('/api/communications/vonage/recording');
+        $ncco = $this->voicemailNcco();
+        \Log::info('Vonage After-Connect -> voicemail NCCO', ['conversation_uuid' => $conversationUuid]);
 
-        return response()->json([
-            [
-                "action"    => "talk",
-                "text"      => "Sorry, no one is available to take your call right now. Please leave a message after the beep, and we will get back to you shortly.",
-                "voiceName" => "Amy",
-            ],
-            [
-                "action"       => "record",
-                "beepStart"    => true,
-                "endOnSilence" => 3,
-                "endOnKey"     => "#",
-                "timeOut"      => 60,
-                "format"       => "mp3",
-                "eventMethod"  => "POST",
-                "eventUrl"     => [$recordingUrl],
-            ],
-        ], 200);
+        return response()->json($ncco, 200);
+    }
+
+    // Purana synchronous eventUrl endpoint (ab NCCO use nahi karta). Safe default: kuch na badlo.
+    public function voiceConnectFallback(Request $request)
+    {
+        \Log::info('Vonage Connect Fallback Hit (legacy)', $request->all());
+        return response()->json([], 200);
     }
 
     public function voiceRecordingWebhook(Request $request)
@@ -846,7 +845,8 @@ class SmsCommunicationController extends Controller
                     ->withToken($jwt)
                     ->put("https://api.nexmo.com/v1/calls/{$targetUuid}/talk", [
                         'text'       => $message,
-                        'voice_name' => 'Amy',
+                        'voice_name' => 'Joanna',
+                        'language'   => 'en-US',
                         'loop'       => 1,
                     ]);
 
@@ -863,16 +863,22 @@ class SmsCommunicationController extends Controller
                 $digits = preg_replace('/\D/', '', $request->input('phone'));
                 $from   = config('services.vonage.voice_from') ?: '13159071112';
 
-                // Shuru me 3s ka pause taake carrier voicemail ki greeting/beep ke baad message chale
-                $ssml = '<speak><break time="3s"/>' . htmlspecialchars($message, ENT_XML1) . '</speak>';
-
+                // Advanced Machine Detection (detect_beep): NCCO tab shuru hota hai jab carrier voicemail
+                // ki greeting khatam ho kar beep aa jaye (ya insaan utha le). Beep se pehle message nahi chalta.
                 $response = Http::withOptions(['verify' => false])
                     ->withToken($jwt)
                     ->post('https://api.nexmo.com/v1/calls', [
                         'to'   => [['type' => 'phone', 'number' => $digits]],
                         'from' => ['type' => 'phone', 'number' => preg_replace('/\D/', '', $from)],
+                        'ringing_timer' => 40,
+                        'length_timer'  => 120,
+                        'advanced_machine_detection' => [
+                            'behavior'     => 'continue',
+                            'mode'         => 'detect_beep',
+                            'beep_timeout' => 45,
+                        ],
                         'ncco' => [
-                            ['action' => 'talk', 'text' => $ssml, 'voiceName' => 'Amy'],
+                            ['action' => 'talk', 'text' => $message, 'language' => 'en-US', 'voiceName' => 'Joanna'],
                         ],
                     ]);
 
@@ -884,7 +890,7 @@ class SmsCommunicationController extends Controller
                 return response()->json([
                     'success'           => $response->successful(),
                     'mode'              => 'new_call',
-                    'estimated_seconds' => $estimatedSeconds + 15,
+                    'estimated_seconds' => $estimatedSeconds + 45,
                     'data'              => $response->json(),
                 ], $response->successful() ? 200 : 502);
             }

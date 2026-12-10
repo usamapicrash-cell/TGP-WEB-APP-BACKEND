@@ -100,7 +100,7 @@ const GlobalCallWidget = () => {
 
     const accent = isActive ? '#10b981' : isEnded ? '#ef4444' : isIncoming ? '#f59e0b' : isRinging ? '#06b6d4' : '#3b82f6';
 
-    /* ---------- Minimized pill (never minimizes on incoming calls) ---------- */
+    /* ---------- Minimized pill (incoming par kabhi minimize nahi hota) ---------- */
     if (!showCallWidget && !isIncoming) {
         return (
             <>
@@ -120,7 +120,7 @@ const GlobalCallWidget = () => {
         );
     }
 
-    /* ---------- INCOMING CALL ---------- */
+    /* ---------- INCOMING CALL: poora naya UI ---------- */
     if (isIncoming) {
         return (
             <>
@@ -157,7 +157,7 @@ const GlobalCallWidget = () => {
                         </div>
                     </div>
 
-                    <div className="cw-hint">Declining will route the caller to voicemail</div>
+                    <div className="cw-hint">If you decline, the caller is sent to voicemail</div>
                 </div>
                 <WidgetStyles />
             </>
@@ -211,9 +211,9 @@ const GlobalCallWidget = () => {
                             {callState.endReason || 'Call ended'} — you can leave a voicemail
                         </p>
                     )}
-                    {vmBusy && <p className="small mb-0" style={{ color: '#fcd34d' }}>Sending voicemail…</p>}
-                    {vmSent && <p className="small mb-0" style={{ color: '#34d399' }}><i className="bi bi-check-circle-fill me-1"></i>Voicemail sent</p>}
-                    {vmError && <p className="small mb-0" style={{ color: '#fca5a5' }}>Voicemail failed, please try again</p>}
+                    {vmBusy && <p className="small mb-0" style={{ color: '#fcd34d' }}>Placing voicemail call…</p>}
+                    {vmSent && <p className="small mb-0" style={{ color: '#34d399' }}><i className="bi bi-check-circle-fill me-1"></i>Voicemail request accepted — the message plays after the client's greeting beep</p>}
+                    {vmError && <p className="small mb-0" style={{ color: '#fca5a5' }}>Voicemail could not be started, please try again</p>}
                 </div>
 
                 {/* Controls */}
@@ -251,14 +251,14 @@ const GlobalCallWidget = () => {
                             </div>
                         )}
 
-                        {/* Voicemail only for connected outbound calls */}
+                        {/* Voicemail sirf OUTBOUND + sach much connected call par (incoming call par kabhi nahi) */}
                         {isActive && isOutbound && callState.answered && (
                             <div className="cw-action">
                                 <button
                                     className="cw-btn cw-btn-sm cw-btn-info"
                                     onClick={() => dropVoicemail()}
                                     disabled={vmBusy || vmSent}
-                                    title="Drop Voicemail"
+                                    title="Play voicemail message. Tap right after you hear the beep of the client's voicemail."
                                 >
                                     {vmBusy ? <span className="spinner-border spinner-border-sm" /> : <i className="bi bi-voicemail"></i>}
                                 </button>
