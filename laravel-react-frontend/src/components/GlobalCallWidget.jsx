@@ -73,6 +73,49 @@ const GlobalCallWidget = () => {
         };
     }, [callState.status]);
 
+    // US-style ringback tone (440 + 480 Hz, 2s on / 4s off) jab tak client ka phone ring ho raha ho
+    const ringAudioRef = useRef(null);
+    useEffect(() => {
+        const shouldRing = callState?.status === 'ringing' && callState?.direction === 'outbound';
+        const stop = () => {
+            const r = ringAudioRef.current;
+            if (!r) return;
+            clearInterval(r.interval);
+            try { r.gain.gain.value = 0; r.osc1.stop(); r.osc2.stop(); r.ctx.close(); } catch (e) { /* ignore */ }
+            ringAudioRef.current = null;
+        };
+        if (!shouldRing) { stop(); return undefined; }
+        if (ringAudioRef.current) return stop;
+        try {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return undefined;
+            const ctx = new AC();
+            const gain = ctx.createGain();
+            gain.gain.value = 0;
+            gain.connect(ctx.destination);
+            const osc1 = ctx.createOscillator();
+            const osc2 = ctx.createOscillator();
+            osc1.frequency.value = 440;
+            osc2.frequency.value = 480;
+            osc1.connect(gain);
+            osc2.connect(gain);
+            osc1.start();
+            osc2.start();
+            let t = 0;
+            const tick = () => {
+                const phase = t % 6; // 6s cycle: 0-2s tone
+                gain.gain.value = phase < 2 ? 0.08 : 0;
+                t += 1;
+            };
+            tick();
+            const interval = setInterval(tick, 1000);
+            ringAudioRef.current = { ctx, gain, osc1, osc2, interval };
+        } catch (e) {
+            console.warn('Ringback tone unavailable:', e);
+        }
+        return stop;
+    }, [callState?.status, callState?.direction]);
+
     if (!callState || callState.status === 'idle') return null;
 
     const isActive = callState.status === 'active';
@@ -212,7 +255,7 @@ const GlobalCallWidget = () => {
                         </p>
                     )}
                     {vmBusy && <p className="small mb-0" style={{ color: '#fcd34d' }}>Placing voicemail call…</p>}
-                    {vmSent && <p className="small mb-0" style={{ color: '#34d399' }}><i className="bi bi-check-circle-fill me-1"></i>Voicemail request accepted — the message plays after the client's greeting beep</p>}
+                    {vmSent && <p className="small mb-0" style={{ color: '#34d399' }}><i className="bi bi-check-circle-fill me-1"></i>{isEnded ? "Voicemail message played to the client's voicemail" : 'Playing your message to the client voicemail…'}</p>}
                     {vmError && <p className="small mb-0" style={{ color: '#fca5a5' }}>Voicemail could not be started, please try again</p>}
                 </div>
 
@@ -235,6 +278,13 @@ const GlobalCallWidget = () => {
                             disabled={vmBusy}
                         >
                             <i className="bi bi-telephone-outbound-fill"></i> Call Again
+                        </button>
+                        <button
+                            className="btn btn-link text-white-50 small"
+                            onClick={dismissEnded}
+                            disabled={vmBusy}
+                        >
+                            Close
                         </button>
                     </div>
                 ) : (

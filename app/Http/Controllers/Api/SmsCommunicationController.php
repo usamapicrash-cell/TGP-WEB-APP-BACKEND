@@ -885,6 +885,21 @@ class SmsCommunicationController extends Controller
                     \Log::info('Voicemail drop (live talk) response', ['leg' => $targetUuid, 'status' => $response->status(), 'body' => $response->body()]);
                 }
 
+                // Voicemail drop ka matlab hai insaan ne call nahi uthayi (carrier voicemail ne uthayi) -> log "No answer" karo.
+                // (Machine detection event aane se pehle drop ho jaye to bhi log sahi rahe.)
+                if ($response->successful() && $conversationUuid) {
+                    \Illuminate\Support\Facades\Cache::put("amd_machine_{$conversationUuid}", 1, 600);
+                    \App\Models\CallLog::where('conversation_uuid', $conversationUuid)
+                        ->where('direction', 'outbound')
+                        ->where('status', '!=', 'voicemail')
+                        ->update([
+                            'answered_at' => null,
+                            'status'      => 'no-answer',
+                            'ended_at'    => now(),
+                            'duration'    => 0,
+                        ]);
+                }
+
                 return response()->json([
                     'success'           => $response->successful(),
                     'mode'              => 'live',

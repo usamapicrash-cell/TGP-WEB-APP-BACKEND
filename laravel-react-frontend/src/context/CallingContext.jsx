@@ -48,6 +48,8 @@ export const CallProvider = ({ children }) => {
     const remoteAudioRef = useRef(null);
     const isMountedRef = useRef(true);
     const isOutboundCallActiveRef = useRef(false);
+    const vmDropRef = useRef(false);        // live voicemail drop chal raha hai (call transfer hoke khatam hogi)
+    const vmEndTimerRef = useRef(null);
     const currentUserIdRef = useRef(null);
     const initStartedRef = useRef(false);
 
@@ -189,6 +191,11 @@ export const CallProvider = ({ children }) => {
         const phone = phoneNumberRef.current || null;
         const name = clientNameRef.current || null;
 
+        const wasVmDrop = vmDropRef.current;
+        console.log(`[Call Cleanup] vmDrop=${wasVmDrop} reason=${reason}`);
+        vmDropRef.current = false;
+        if (vmEndTimerRef.current) { clearTimeout(vmEndTimerRef.current); vmEndTimerRef.current = null; }
+
         activeCallRef.current = null;
         activeConversationUuidRef.current = null;
         isOutboundCallActiveRef.current = false;
@@ -207,7 +214,21 @@ export const CallProvider = ({ children }) => {
             wasOutbound && !wasAnswered && !userInitiated && !!phone && reason !== 'Server call fail';
 
         if (isMountedRef.current) {
-            if (showEndedPanel) {
+            if (wasVmDrop && !!phone) {
+                // Voicemail drop ke baad call transfer hoke khatam hoti hai -> popup band mat karo, result dikhao
+                clearEndedTimer();
+                setShowCallWidget(true);
+                setCall({
+                    ...IDLE_STATE,
+                    status: 'ended',
+                    direction: 'outbound',
+                    phoneNumber: phone,
+                    clientName: name,
+                    endReason: 'Voicemail left',
+                    vmStatus: 'sent',
+                });
+                endedTimeoutRef.current = setTimeout(() => dismissEnded(), ENDED_PANEL_TIMEOUT_MS); // user khud Close karega (ya 60s)
+            } else if (showEndedPanel) {
                 clearEndedTimer();
                 setShowCallWidget(true);
                 setCall({
@@ -540,7 +561,9 @@ export const CallProvider = ({ children }) => {
             return;
         }
 
-        const formattedNumber = safeString(phoneNumber).replace(/\D/g, '');
+        let formattedNumber = safeString(phoneNumber).replace(/\D/g, '');
+        // 10-digit US/CA number par country code 1 lagao (503xxxxxxx warna El Salvador +503 ban jata hai)
+        if (formattedNumber.length === 10) formattedNumber = `1${formattedNumber}`;
         const targetDisplay = safeString(clientName || phoneNumber, 'Customer');
 
         clearEndedTimer();
@@ -624,6 +647,7 @@ export const CallProvider = ({ children }) => {
 
         try {
             if (status === 'active') {
+                vmDropRef.current = true;
                 const res = await api.post('/communications/drop-voicemail', {
                     call_uuid: activeCallRef.current?.id || null,
                     conversation_uuid: activeConversationUuidRef.current || null,
@@ -632,7 +656,8 @@ export const CallProvider = ({ children }) => {
                 setCallState(prev => ({ ...prev, vmStatus: 'sent' }));
                 // Message poora chalne do, phir call kaato (pehle 1.5s me hi kat jata tha)
                 const waitMs = ((res.data?.estimated_seconds ?? 15) + 1) * 1000;
-                setTimeout(() => endCall(), waitMs);
+                if (vmEndTimerRef.current) clearTimeout(vmEndTimerRef.current);
+                vmEndTimerRef.current = setTimeout(() => { vmEndTimerRef.current = null; endCall(); }, waitMs);
             } else {
                 const phone = phoneNumberRef.current;
                 if (!phone) return;
@@ -646,6 +671,7 @@ export const CallProvider = ({ children }) => {
             }
         } catch (err) {
             console.error('Voicemail drop failed:', err);
+            vmDropRef.current = false;
             setCallState(prev => ({ ...prev, vmStatus: 'error' }));
         }
     };
