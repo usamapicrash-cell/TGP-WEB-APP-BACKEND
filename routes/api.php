@@ -202,9 +202,6 @@ Route::middleware('auth:sanctum')->group(function () {
 
             // Voicemail templates (managed from the Dialer page)
             Route::get('/voicemail-templates', [\App\Http\Controllers\Api\VoicemailTemplateController::class, 'index']);
-            Route::post('/voicemail-templates', [\App\Http\Controllers\Api\VoicemailTemplateController::class, 'store']);
-            Route::put('/voicemail-templates/{id}', [\App\Http\Controllers\Api\VoicemailTemplateController::class, 'update']);
-            Route::delete('/voicemail-templates/{id}', [\App\Http\Controllers\Api\VoicemailTemplateController::class, 'destroy']);
 
             Route::get('/missed-calls', [CallLogController::class, 'missedCalls']);
             Route::post('/call-logs/mark-seen', [CallLogController::class, 'markAllSeen']);
@@ -217,6 +214,11 @@ Route::middleware('auth:sanctum')->group(function () {
         // 🔐 Call log delete: sirf admin
         Route::middleware('role:admin')->prefix('communications')->group(function () {
             Route::post('/call-logs/bulk-delete', [CallLogController::class, 'bulkDestroy']);
+
+            // Voicemail templates: only admins can add / edit / delete (everyone can read them, see GET above)
+            Route::post('/voicemail-templates', [\App\Http\Controllers\Api\VoicemailTemplateController::class, 'store']);
+            Route::put('/voicemail-templates/{id}', [\App\Http\Controllers\Api\VoicemailTemplateController::class, 'update']);
+            Route::delete('/voicemail-templates/{id}', [\App\Http\Controllers\Api\VoicemailTemplateController::class, 'destroy']);
         });
 
 
@@ -235,9 +237,6 @@ Route::middleware('auth:sanctum')->group(function () {
         // Vonage SMS Delivery Receipt (delivered / failed)
         Route::match(['get', 'post'], '/vonage/sms-status', [SmsCommunicationController::class, 'handleDeliveryReceipt']);
 
-        Route::post('/communications/create-vonage-user', [SmsCommunicationController::class, 'createVonageUser']);
-
-        Route::post('/communications/vonage/connect-fallback', [SmsCommunicationController::class, 'voiceConnectFallback']);
         // Virtual test phone (VONAGE_TEST_NUMBER + TEST_PHONE_KEY set hone par hi kaam karta hai)
         Route::get('/test-phone/call-portal', [\App\Http\Controllers\Api\TestPhoneController::class, 'callPortal']);
         Route::get('/test-phone/sms', [\App\Http\Controllers\Api\TestPhoneController::class, 'sendSmsToPortal']);

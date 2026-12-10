@@ -89,7 +89,7 @@ const VoicemailPlayer = ({ logId, duration = null, autoPlay = true, fullWidth = 
             </button>
             {error && (
                 <span className="text-danger" style={{ fontSize: '0.68rem' }}>
-                    Audio load nahi hui
+                    Could not load audio
                 </span>
             )}
         </div>

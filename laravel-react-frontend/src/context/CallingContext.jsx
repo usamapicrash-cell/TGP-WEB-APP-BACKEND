@@ -756,6 +756,7 @@ export const CallProvider = ({ children }) => {
                 clearTimer(vmEndTimerRef);
                 vmEndTimerRef.current = setTimeout(() => {
                     vmEndTimerRef.current = null;
+                    if (callStatusRef.current !== 'active') return;
                     endCall();
                 }, seconds * 1000);
             } else {

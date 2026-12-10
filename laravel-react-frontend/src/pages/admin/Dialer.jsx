@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useCall } from '../../context/CallingContext';
 import VoicemailPlayer from '../../components/VoicemailPlayer';
 import api from '../../api/axios';
@@ -585,12 +586,26 @@ const VoicemailTemplatesModal = ({ templates, onChanged, onClose }) => {
     const [error, setError] = useState('');
     const [deleteId, setDeleteId] = useState(null); // row waiting for "Yes, delete"
 
+    const titleInputRef = useRef(null);
+
     // Close with Escape
     useEffect(() => {
         const onKey = (e) => { if (e.key === 'Escape') onClose(); };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
     }, [onClose]);
+
+    // Keep the page behind the modal still while it is open
+    useEffect(() => {
+        const prev = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => { document.body.style.overflow = prev; };
+    }, []);
+
+    // Focus the name field when the form opens, without scrolling the page
+    useEffect(() => {
+        if (form) titleInputRef.current?.focus({ preventScroll: true });
+    }, [form?.id, form === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const startAdd = () => { setError(''); setDeleteId(null); setForm({ ...EMPTY_FORM }); };
     const startEdit = (t) => { setError(''); setDeleteId(null); setForm({ id: t.id, title: t.title, body: t.body }); };
@@ -631,7 +646,8 @@ const VoicemailTemplatesModal = ({ templates, onChanged, onClose }) => {
         }
     };
 
-    return (
+    // Rendered in <body> so it always sits above the portal's top bar and sidebar
+    return createPortal(
         <div className="vt-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
             <div className="vt-modal" role="dialog" aria-label="Voicemail templates">
                 <div className="vt-head">
@@ -678,7 +694,7 @@ const VoicemailTemplatesModal = ({ templates, onChanged, onClose }) => {
                                 maxLength={TEMPLATE_TITLE_MAX}
                                 value={form.title}
                                 onChange={(e) => setForm({ ...form, title: e.target.value })}
-                                autoFocus
+                                ref={titleInputRef}
                             />
                             <textarea
                                 className="vt-input"
@@ -709,7 +725,8 @@ const VoicemailTemplatesModal = ({ templates, onChanged, onClose }) => {
                     </div>
                 )}
             </div>
-        </div>
+        </div>,
+        document.body
     );
 };
 
@@ -1212,7 +1229,7 @@ const Dialer = () => {
                 .vt-open-btn i { color: ${PURPLE}; }
 
                 .vt-overlay {
-                    position: fixed; inset: 0; z-index: 1080; background: rgba(15,23,42,.5);
+                    position: fixed; inset: 0; z-index: 2000; background: rgba(15,23,42,.5);
                     display: flex; align-items: center; justify-content: center; padding: 16px;
                 }
                 .vt-modal {
@@ -1224,7 +1241,7 @@ const Dialer = () => {
                 .vt-title { font-weight: 700; font-size: 1rem; color: ${DARK_TEXT}; }
                 .vt-sub { font-size: .74rem; color: #7b8794; margin-top: 2px; }
                 .vt-x { border: 0; background: transparent; color: #94a3b8; width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0; }
-                .vt-x:hover { background: #f1f3f5; color: ${DARK_TEXT}; }
+                // .vt-x:hover { background: #f1f3f5; color: ${DARK_TEXT}; }
                 .vt-body { padding: 12px 18px; overflow-y: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
                 .vt-foot { padding: 12px 18px; border-top: 1px solid #eef1f5; display: flex; justify-content: flex-end; }
                 .vt-empty { text-align: center; color: #94a3b8; font-size: .85rem; padding: 24px 0; }
@@ -1241,8 +1258,8 @@ const Dialer = () => {
                 }
                 .vt-actions { display: flex; gap: 2px; flex-shrink: 0; }
                 .vt-icon { border: 0; background: transparent; color: #94a3b8; width: 30px; height: 30px; border-radius: 9px; }
-                .vt-icon:hover { background: #eef1f5; color: ${DARK_TEXT}; }
-                .vt-icon-del:hover { background: #fde8e6; color: ${RED}; }
+                // .vt-icon:hover { background: #eef1f5; color: ${DARK_TEXT}; }
+                // .vt-icon-del:hover { background: #fde8e6; color: ${RED}; }
                 .vt-confirm { display: flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: .76rem; color: #64748b; }
                 .vt-form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: #f8fafc; border: 1px solid #e5e9f0; }
                 .vt-form-title { font-weight: 700; font-size: .8rem; color: ${DARK_TEXT}; }

@@ -110,13 +110,7 @@ class SmsCommunicationController extends Controller
                 \Log::warning('SMS delivery receipt URL is not public https; set VONAGE_WEBHOOK_BASE_URL', ['url' => $dlrUrl]);
             }
 
-            $response = Http::withOptions([
-                'verify' => false,
-                'curl'   => [
-                    CURLOPT_SSL_VERIFYPEER => false,
-                    CURLOPT_SSL_VERIFYHOST => false,
-                ]
-            ])->post('https://rest.nexmo.com/sms/json', $smsPayload);
+            $response = Http::post('https://rest.nexmo.com/sms/json', $smsPayload);
 
             if ($response->successful()) {
                 $resData = $response->json();
@@ -171,7 +165,6 @@ class SmsCommunicationController extends Controller
 
     // --- Vonage Webhook for Incoming Customer Replies ---
     public function handleInboundWebhook(Request $request) {
-        \Log::info('Vonage Inbound SMS', $request->all());
 
         $from      = $request->input('msisdn');
         $text      = $request->input('text');
@@ -239,11 +232,6 @@ class SmsCommunicationController extends Controller
         $applicationId = config('services.vonage.application_id');
         $privateKeyPath = base_path(config('services.vonage.private_key'));
 
-        \Log::info('Vonage Token Generation Started', [
-            'application_id' => $applicationId,
-            'private_key_path' => $privateKeyPath,
-        ]);
-
         if (!$applicationId || !$privateKeyPath) {
             throw new \Exception('Vonage application_id or private_key settings are missing.');
         }
@@ -256,7 +244,7 @@ class SmsCommunicationController extends Controller
         $privateKey = file_get_contents($privateKeyPath);
 
         $issuedAt = time();
-        $expiry = $issuedAt + 7200;
+        $expiry = $issuedAt + 86400;
 
         $payload = [
             'iat'  => $issuedAt,
@@ -280,8 +268,6 @@ class SmsCommunicationController extends Controller
             ]
         ];
 
-        \Log::info('Vonage JWT Payload', ['payload' => $payload]);
-
         $header = ['alg' => 'RS256', 'typ' => 'JWT'];
 
         $base64UrlHeader = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode(json_encode($header)));
@@ -297,8 +283,6 @@ class SmsCommunicationController extends Controller
 
         $base64UrlSignature = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode($signature));
         $jwt = $dataToSign . "." . $base64UrlSignature;
-
-        \Log::info('Vonage JWT Generated Successfully', ['jwt_preview' => substr($jwt, 0, 40) . '...']);
 
         return response()->json([
             'token' => $jwt
@@ -319,70 +303,6 @@ class SmsCommunicationController extends Controller
         ], 500);
     }
     }
-
-    public function createVonageUser(Request $request) {
-        try {
-            $applicationId = config('services.vonage.application_id');
-            $privateKeyPath = base_path(config('services.vonage.private_key'));
-
-            if (!$applicationId || !file_exists($privateKeyPath)) {
-                throw new \Exception('Application ID or private key file is missing.');
-            }
-
-            $privateKey = file_get_contents($privateKeyPath);
-
-            // --- Admin-level JWT banayein (sub ke bagair) ---
-            $header = ['alg' => 'RS256', 'typ' => 'JWT'];
-            $payload = [
-                'iat' => time(),
-                'exp' => time() + 3600,
-                'jti' => bin2hex(random_bytes(16)),
-                'application_id' => $applicationId,
-            ];
-
-            $base64UrlHeader = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode(json_encode($header)));
-            $base64UrlPayload = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode(json_encode($payload)));
-            $dataToSign = $base64UrlHeader . "." . $base64UrlPayload;
-
-            openssl_sign($dataToSign, $signature, $privateKey, OPENSSL_ALGO_SHA256);
-            $base64UrlSignature = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode($signature));
-            $adminJwt = $dataToSign . "." . $base64UrlSignature;
-
-            \Log::info('Admin JWT Generated', ['jwt_preview' => substr($adminJwt, 0, 40) . '...']);
-
-            // --- User Create Karne Ki Request ---
-            $userName = $request->input('name', 'tgp_portal_user'); // default name
-
-            $response = \Illuminate\Support\Facades\Http::withOptions([
-                    'verify' => false,
-                ])
-                ->withToken($adminJwt)
-                ->post('https://api.nexmo.com/v1/users', [
-                    'name' => $userName,
-                    'display_name' => 'TGP Portal User'
-                ]);
-
-            \Log::info('Vonage Create User Response', [
-                'status' => $response->status(),
-                'body'   => $response->json()
-            ]);
-
-            return response()->json([
-                'status' => $response->status(),
-                'body' => $response->json()
-            ], $response->status());
-
-        } catch (\Throwable $e) {
-            \Log::error('Vonage User Creation Failed', [
-                'error' => $e->getMessage(),
-                'file'  => $e->getFile(),
-                'line'  => $e->getLine()
-            ]);
-
-            return response()->json(['error' => $e->getMessage()], 500);
-        }
-    }
-
 
      public function voiceAnswerWebhook(Request $request)
     {
@@ -664,7 +584,7 @@ class SmsCommunicationController extends Controller
     {
         return (bool) \Illuminate\Support\Facades\Cache::remember('ringback_ok_' . md5($url), 600, function () use ($url) {
             try {
-                $r  = Http::timeout(2)->withOptions(['verify' => false])->withHeaders(['Range' => 'bytes=0-1'])->get($url);
+                $r  = Http::timeout(2)->withHeaders(['Range' => 'bytes=0-1'])->get($url);
                 $ct = strtolower((string) $r->header('Content-Type'));
                 return $r->successful() && (str_contains($ct, 'audio') || str_contains($ct, 'octet-stream'));
             } catch (\Throwable $e) {
@@ -766,13 +686,6 @@ class SmsCommunicationController extends Controller
         return response()->json($ncco, 200);
     }
 
-    // Purana synchronous eventUrl endpoint (ab NCCO use nahi karta). Safe default: kuch na badlo.
-    public function voiceConnectFallback(Request $request)
-    {
-        \Log::info('Vonage Connect Fallback Hit (legacy)', $request->all());
-        return response()->json([], 200);
-    }
-
     public function voiceRecordingWebhook(Request $request)
     {
         \Log::info('Vonage Voicemail Recording Received', $request->all());
@@ -815,8 +728,7 @@ class SmsCommunicationController extends Controller
 
         $jwt = $this->generateAdminJwt();
 
-        $response = Http::withOptions(['verify' => false])
-            ->withToken($jwt)
+        $response = Http::withToken($jwt)
             ->get($log->voicemail_url);
 
         if (!$response->successful()) {
@@ -899,8 +811,7 @@ class SmsCommunicationController extends Controller
                 $phoneLegUuid = null;
 
                 if ($conversationUuid) {
-                    $legsRes = Http::withOptions(['verify' => false])
-                        ->withToken($jwt)
+                    $legsRes = Http::withToken($jwt)
                         ->get('https://api.nexmo.com/v1/calls', ['conversation_uuid' => $conversationUuid]);
 
                     if ($legsRes->successful()) {
@@ -948,8 +859,7 @@ class SmsCommunicationController extends Controller
                 }
 
                 // 1) Phone leg ko naye NCCO par transfer: US voice (Joanna) support karta hai aur message khatam hote hi call khud end.
-                $response = Http::withOptions(['verify' => false])
-                    ->withToken($jwt)
+                $response = Http::withToken($jwt)
                     ->put("https://api.nexmo.com/v1/calls/{$targetUuid}", [
                         'action'      => 'transfer',
                         'destination' => [
@@ -963,8 +873,7 @@ class SmsCommunicationController extends Controller
 
                 // 2) Fallback: seedha /talk
                 if (!$response->successful()) {
-                    $response = Http::withOptions(['verify' => false])
-                        ->withToken($jwt)
+                    $response = Http::withToken($jwt)
                         ->put("https://api.nexmo.com/v1/calls/{$targetUuid}/talk", [
                             'text'     => $message,
                             'language' => 'en-US',
@@ -1007,8 +916,7 @@ class SmsCommunicationController extends Controller
 
                 // Advanced Machine Detection (detect_beep): NCCO tab shuru hota hai jab carrier voicemail
                 // ki greeting khatam ho kar beep aa jaye (ya insaan utha le). Beep se pehle message nahi chalta.
-                $response = Http::withOptions(['verify' => false])
-                    ->withToken($jwt)
+                $response = Http::withToken($jwt)
                     ->post('https://api.nexmo.com/v1/calls', [
                         'to'   => [['type' => 'phone', 'number' => $digits]],
                         'from' => ['type' => 'phone', 'number' => preg_replace('/\D/', '', $from)],

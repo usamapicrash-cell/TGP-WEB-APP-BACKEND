@@ -87,13 +87,7 @@ class SmsSender
                 Log::warning('SMS delivery receipt URL is not public https; set VONAGE_WEBHOOK_BASE_URL', ['url' => $dlrUrl]);
             }
 
-            $response = Http::withOptions([
-                'verify' => false,
-                'curl'   => [
-                    CURLOPT_SSL_VERIFYPEER => false,
-                    CURLOPT_SSL_VERIFYHOST => false,
-                ],
-            ])->post('https://rest.nexmo.com/sms/json', $payload);
+            $response = Http::post('https://rest.nexmo.com/sms/json', $payload);
 
             if ($response->successful()) {
                 $msg = $response->json('messages.0');
