@@ -198,6 +198,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/sms-history', [SmsCommunicationController::class, 'getHistory']);
             Route::post('/send-sms', [SmsCommunicationController::class, 'sendSms']);
             Route::post('/drop-voicemail', [SmsCommunicationController::class, 'dropOutboundVoicemail']);
+            Route::post('/drop-voicemail/cancel', [SmsCommunicationController::class, 'cancelVoicemailDrop']);
 
             Route::get('/missed-calls', [CallLogController::class, 'missedCalls']);
             Route::post('/call-logs/mark-seen', [CallLogController::class, 'markAllSeen']);

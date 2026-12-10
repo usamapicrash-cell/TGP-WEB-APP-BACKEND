@@ -810,6 +810,16 @@ class SmsCommunicationController extends Controller
             ->header('Content-Type', 'audio/mpeg');
     }
 
+    // Armed voicemail drop (beep ka intezar) cancel
+    public function cancelVoicemailDrop(Request $request)
+    {
+        $armId = (string) $request->input('arm_id');
+        if ($armId !== '') {
+            \Illuminate\Support\Facades\Cache::put("vm_cancel_{$armId}", 1, 300);
+        }
+        return response()->json(['success' => true]);
+    }
+
     // 5. Outbound Voicemail Drop
     //
     // Mode A (live call): call abhi connected hai (client ya uska carrier-voicemail utha chuka hai)
@@ -825,6 +835,7 @@ class SmsCommunicationController extends Controller
             'conversation_uuid' => 'nullable|string',
             'phone'             => 'nullable|string',
             'message'           => 'nullable|string|max:500',
+            'arm_id'            => 'nullable|string|max:100',
         ]);
 
         $message = $request->input('message')
@@ -875,6 +886,10 @@ class SmsCommunicationController extends Controller
                     $started = microtime(true);
                     while (true) {
                         $waited = microtime(true) - $started;
+                        $armId = $request->input('arm_id');
+                        if ($armId && $cache->has("vm_cancel_{$armId}")) {
+                            return response()->json(['success' => true, 'cancelled' => true]);
+                        }
                         if ($cache->has("amd_beep_{$conversationUuid}") || $cache->has("amd_human_{$conversationUuid}")) break;
                         $isMachine = $cache->has("amd_machine_{$conversationUuid}");
                         if ($isMachine && $waited >= 40) break;

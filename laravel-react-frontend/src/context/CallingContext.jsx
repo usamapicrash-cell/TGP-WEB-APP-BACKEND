@@ -50,6 +50,8 @@ export const CallProvider = ({ children }) => {
     const isOutboundCallActiveRef = useRef(false);
     const vmDropRef = useRef(false);        // live voicemail drop chal raha hai (call transfer hoke khatam hogi)
     const vmEndTimerRef = useRef(null);
+    const vmArmIdRef = useRef(null);        // armed voicemail drop (beep ka intezar) ki id
+    const vmAbortRef = useRef(null);
     const currentUserIdRef = useRef(null);
     const initStartedRef = useRef(false);
 
@@ -648,11 +650,23 @@ export const CallProvider = ({ children }) => {
         try {
             if (status === 'active') {
                 vmDropRef.current = true;
+                const armId = `vm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                vmArmIdRef.current = armId;
+                const controller = new AbortController();
+                vmAbortRef.current = controller;
                 const res = await api.post('/communications/drop-voicemail', {
                     call_uuid: activeCallRef.current?.id || null,
                     conversation_uuid: activeConversationUuidRef.current || null,
                     message: customMessage,
-                });
+                    arm_id: armId,
+                }, { signal: controller.signal });
+                vmArmIdRef.current = null;
+                vmAbortRef.current = null;
+                if (res.data?.cancelled) {
+                    vmDropRef.current = false;
+                    setCallState(prev => ({ ...prev, vmStatus: null }));
+                    return;
+                }
                 setCallState(prev => ({ ...prev, vmStatus: 'sent' }));
                 // Message poora chalne do, phir call kaato (pehle 1.5s me hi kat jata tha)
                 const waitMs = ((res.data?.estimated_seconds ?? 15) + 4) * 1000;
@@ -670,10 +684,26 @@ export const CallProvider = ({ children }) => {
                 endedTimeoutRef.current = setTimeout(() => dismissEnded(), 4000);
             }
         } catch (err) {
-            console.error('Voicemail drop failed:', err);
+            vmArmIdRef.current = null;
+            vmAbortRef.current = null;
             vmDropRef.current = false;
+            if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError') {
+                setCallState(prev => ({ ...prev, vmStatus: null }));
+                return;
+            }
+            console.error('Voicemail drop failed:', err);
             setCallState(prev => ({ ...prev, vmStatus: 'error' }));
         }
+    };
+
+    // Beep ka intezar kar rahe voicemail drop ko cancel karo (taake aap khud bol sakein)
+    const cancelVoicemailDrop = async () => {
+        const armId = vmArmIdRef.current;
+        vmDropRef.current = false;
+        setCallState(prev => ({ ...prev, vmStatus: null }));
+        if (!armId) return;
+        try { await api.post('/communications/drop-voicemail/cancel', { arm_id: armId }); } catch (e) { /* ignore */ }
+        if (vmAbortRef.current) { try { vmAbortRef.current.abort(); } catch (e) { /* ignore */ } }
     };
 
     const redial = () => {
@@ -709,6 +739,7 @@ export const CallProvider = ({ children }) => {
             endCall,
             toggleMute,
             dropVoicemail,
+            cancelVoicemailDrop,
             dismissEnded,
             redial,
             missedCalls,
