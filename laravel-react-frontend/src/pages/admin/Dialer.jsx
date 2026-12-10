@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useCall } from '../../context/CallingContext';
 import VoicemailPlayer from '../../components/VoicemailPlayer';
@@ -743,6 +743,34 @@ const Dialer = () => {
     const [refreshToken, setRefreshToken] = useState(0);
     const prevStatusRef = useRef('idle');
     const inputRef = useRef(null);
+    const pageRef = useRef(null);
+
+    // Fit the page exactly to the visible screen height (no browser scroll, no extra gap).
+    // Measures where the page starts and the parent's bottom padding, so it works whatever the header height is.
+    useLayoutEffect(() => {
+        const el = pageRef.current;
+        if (!el) return undefined;
+
+        const fit = () => {
+            const parent = el.parentElement;
+            const parentPadBottom = parent ? parseFloat(window.getComputedStyle(parent).paddingBottom) || 0 : 0;
+            const top = el.getBoundingClientRect().top + window.scrollY;
+            const h = Math.floor(window.innerHeight - top - parentPadBottom);
+            el.style.setProperty('--dl-h', `${Math.max(h, 0)}px`);
+        };
+
+        fit();
+        window.addEventListener('resize', fit);
+        let ro;
+        if (typeof ResizeObserver !== 'undefined') {
+            ro = new ResizeObserver(fit);
+            ro.observe(document.body);
+        }
+        return () => {
+            window.removeEventListener('resize', fit);
+            if (ro) ro.disconnect();
+        };
+    }, []);
 
     const maxLen = countryCodeOn ? 10 : 15;
     const { valid, message } = validatePhone(localDigits, countryCodeOn);
@@ -831,20 +859,18 @@ const Dialer = () => {
     }, [localDigits, valid, isBusy, clientName, countryCodeOn]);
 
     return (
-        <div className="dl-page container-fluid">
-            {/* ---------------- Page header ---------------- */}
-            <div className="dl-top d-flex align-items-center justify-content-between flex-wrap gap-2">
-                <div>
-                    {/*<h5 className="fw-bold mb-0" style={{ color: DARK_TEXT }}>Dialer</h5>*/}
-                    {/*<p className="text-muted mb-0" style={{ fontSize: '0.76rem' }}>Enter a number to dial — your call log updates automatically</p>*/}
-                    <button type="button" className="vt-open-btn" onClick={() => setShowTemplates(true)}>
-                        <i className="bi bi-voicemail"></i> Voicemail templates
-                    </button>
-                </div>
+        <div className="dl-page container-fluid" ref={pageRef}>
+            {/* ---------------- Page header (right aligned) ---------------- */}
+            <div className="dl-top d-flex align-items-center justify-content-end flex-wrap gap-2">
+                {/*<h5 className="fw-bold mb-0" style={{ color: DARK_TEXT }}>Dialer</h5>*/}
+                {/*<p className="text-muted mb-0" style={{ fontSize: '0.76rem' }}>Enter a number to dial — your call log updates automatically</p>*/}
                 <span className={`dl-status-chip ${isBusy ? 'busy' : ''}`}>
                     <span className="dl-status-dot" />
                     {isBusy ? `In call · ${callState.status}` : 'Ready to call'}
                 </span>
+                <button type="button" className="vt-open-btn" onClick={() => setShowTemplates(true)}>
+                    <i className="bi bi-voicemail"></i> Voicemail templates
+                </button>
             </div>
 
             <div className="row g-3 dl-grid">
@@ -984,7 +1010,11 @@ const Dialer = () => {
 
                 /* ===== Desktop: ek screen me fit, page scroll nahi ===== */
                 @media (min-width: 992px) {
-                    .dl-page { height: calc(100vh - var(--dl-offset)); display: flex; flex-direction: column; overflow: hidden; }
+                    .dl-page {
+                        height: var(--dl-h, calc(100vh - var(--dl-offset)));
+                        padding-bottom: 0;
+                        display: flex; flex-direction: column; overflow: hidden;
+                    }
                     .dl-grid { flex: 1 1 0; min-height: 0; }
                     .dl-col-log { display: flex; min-height: 0; }
                     .dl-col-log > .dl-log-card { flex: 1; min-width: 0; min-height: 0; }
