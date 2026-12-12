@@ -5,6 +5,23 @@ import api from '../../api/axios';
 import { Spinner } from 'react-bootstrap';
 import { toast } from 'react-hot-toast';
 
+const TOOLS = [
+    { id: 'Select', label: 'Select', key: 'V', icon: 'bi-cursor-fill' },
+    { id: 'Pen', label: 'Draw', key: 'P', icon: 'bi-pencil-fill' },
+    { id: 'Rectangle', label: 'Box', key: 'R', icon: 'bi-square' },
+    { id: 'Circle', label: 'Circle', key: 'C', icon: 'bi-circle' },
+    { id: 'Line', label: 'Line', key: 'L', icon: 'bi-dash-lg' },
+    { id: 'Text', label: 'Text', key: 'T', icon: 'bi-fonts' },
+    { id: 'Erase', label: 'Erase', key: 'E', icon: 'bi-eraser-fill' },
+];
+
+const COLORS = ['#212529', '#0d6efd', '#198754', '#dc3545', '#ffc107', '#ffffff'];
+
+const jobNumber = (job) => {
+    const raw = job?.job_number || job?.lead?.order_no || '';
+    return String(raw).replace(/^JB-?/, '') || String(job?.id || '');
+};
+
 const GlazierDrawing = () => {
     const { jobId } = useParams();
     const navigate = useNavigate();
@@ -15,7 +32,7 @@ const GlazierDrawing = () => {
     const fileInputRef = useRef(null);
 
     const [assignedJobs, setAssignedJobs] = useState([]);
-    const [selectedJobId, setSelectedJobId] = useState(jobId || "");
+    const [selectedJobId, setSelectedJobId] = useState(jobId || '');
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [canvasMounted, setCanvasMounted] = useState(false);
@@ -24,51 +41,46 @@ const GlazierDrawing = () => {
     const [activeColor, setActiveColor] = useState('#212529');
     const [strokeWidth, setStrokeWidth] = useState(3);
     const [showClearModal, setShowClearModal] = useState(false);
+    const [historyInfo, setHistoryInfo] = useState({ canUndo: false, canRedo: false });
 
-    // Undo / Redo Stacks & Flags
+    // refs so canvas event handlers / shortcuts always see current values
+    const toolRef = useRef(activeTool);
+    const colorRef = useRef(activeColor);
+    const strokeRef = useRef(strokeWidth);
+    useEffect(() => { toolRef.current = activeTool; }, [activeTool]);
+    useEffect(() => { colorRef.current = activeColor; }, [activeColor]);
+    useEffect(() => { strokeRef.current = strokeWidth; }, [strokeWidth]);
+
+    // Undo / redo
     const undoStackRef = useRef([]);
     const redoStackRef = useRef([]);
     const isPerformingAction = useRef(false);
 
-    const tools = [
-        { id: 'Select', label: 'Select (V)', icon: 'bi-cursor-fill' },
-        { id: 'Pen', label: 'Draw (P)', icon: 'bi-pencil-fill' },
-        { id: 'Rectangle', label: 'Box (R)', icon: 'bi-square' },
-        { id: 'Circle', label: 'Circle (C)', icon: 'bi-circle' },
-        { id: 'Line', label: 'Line (L)', icon: 'bi-dash-lg' },
-        { id: 'Text', label: 'Text (T)', icon: 'bi-fonts' },
-        { id: 'Erase', label: 'Erase (E)', icon: 'bi-eraser-fill' },
-    ];
+    const syncHistoryInfo = () =>
+        setHistoryInfo({ canUndo: undoStackRef.current.length > 1, canRedo: redoStackRef.current.length > 0 });
 
-    const colors = ['#212529', '#0d6efd', '#198754', '#dc3545', '#ffc107', '#ffffff'];
-
-    // Save history state for Undo/Redo
     const saveState = useCallback(() => {
         if (isPerformingAction.current) return;
         const canvas = fabricCanvasRef.current;
         if (!canvas) return;
-
         const currentState = JSON.stringify(canvas.toJSON());
         const history = undoStackRef.current;
-        
-        if (history.length > 0 && history[history.length - 1] === currentState) {
-            return;
-        }
-
+        if (history.length > 0 && history[history.length - 1] === currentState) return;
         undoStackRef.current.push(currentState);
-        redoStackRef.current = []; // Clear redo stack on new action
+        redoStackRef.current = [];
+        syncHistoryInfo();
     }, []);
 
-    // 1. Fetch Jobs
+    /* ---------- 1. Fetch jobs ---------- */
     useEffect(() => {
         const fetchJobs = async () => {
             try {
                 const res = await api.post('/jobs/glazier/all');
                 const jobs = res.data.jobs || res.data;
-                setAssignedJobs(jobs);
+                setAssignedJobs(Array.isArray(jobs) ? jobs : []);
             } catch (err) {
-                console.error("Failed to fetch jobs", err);
-                toast.error("Failed to load jobs");
+                console.error('Failed to fetch jobs', err);
+                toast.error('Failed to load jobs');
             } finally {
                 setLoading(false);
             }
@@ -76,10 +88,10 @@ const GlazierDrawing = () => {
         fetchJobs();
     }, []);
 
-    // 2. Initialize Fabric Canvas
+    /* ---------- 2. Init Fabric canvas ---------- */
     useEffect(() => {
-        if (!canvasMounted || !canvasRef.current || !containerRef.current) return;
-        if (fabricCanvasRef.current) return;
+        if (!canvasMounted || !canvasRef.current || !containerRef.current) return undefined;
+        if (fabricCanvasRef.current) return undefined;
 
         const width = containerRef.current.clientWidth || 800;
         const height = containerRef.current.clientHeight || 450;
@@ -88,43 +100,56 @@ const GlazierDrawing = () => {
             width,
             height,
             backgroundColor: '#ffffff',
-            isDrawingMode: activeTool === 'Pen',
+            isDrawingMode: toolRef.current === 'Pen',
         });
 
         const pencil = new fabric.PencilBrush(canvas);
-        pencil.color = activeColor;
-        pencil.width = strokeWidth;
+        pencil.color = colorRef.current;
+        pencil.width = strokeRef.current;
         canvas.freeDrawingBrush = pencil;
-
         fabricCanvasRef.current = canvas;
 
-        setTimeout(() => {
-            saveState();
-        }, 100);
+        setTimeout(() => saveState(), 100);
+
+        // Erase tool: tap/click any object to remove it
+        const handleMouseDown = (opt) => {
+            if (toolRef.current !== 'Erase' || !opt.target) return;
+            canvas.remove(opt.target);
+            canvas.discardActiveObject();
+            canvas.requestRenderAll();
+        };
 
         canvas.on('object:added', saveState);
         canvas.on('object:modified', saveState);
         canvas.on('object:removed', saveState);
         canvas.on('path:created', saveState);
+        canvas.on('mouse:down', handleMouseDown);
 
-        const handleResize = () => {
-            if (fabricCanvasRef.current && containerRef.current) {
-                fabricCanvasRef.current.setDimensions({
-                    width: containerRef.current.clientWidth,
-                    height: containerRef.current.clientHeight,
-                });
-                fabricCanvasRef.current.renderAll();
-            }
+        // Keep canvas size in step with its box (window resize, sidebar, orientation)
+        const resize = () => {
+            if (!fabricCanvasRef.current || !containerRef.current) return;
+            fabricCanvasRef.current.setDimensions({
+                width: containerRef.current.clientWidth,
+                height: containerRef.current.clientHeight,
+            });
+            fabricCanvasRef.current.requestRenderAll();
         };
-
-        window.addEventListener('resize', handleResize);
+        let ro;
+        if (typeof ResizeObserver !== 'undefined') {
+            ro = new ResizeObserver(resize);
+            ro.observe(containerRef.current);
+        } else {
+            window.addEventListener('resize', resize);
+        }
 
         return () => {
-            window.removeEventListener('resize', handleResize);
+            if (ro) ro.disconnect();
+            else window.removeEventListener('resize', resize);
             canvas.off('object:added', saveState);
             canvas.off('object:modified', saveState);
             canvas.off('object:removed', saveState);
             canvas.off('path:created', saveState);
+            canvas.off('mouse:down', handleMouseDown);
             canvas.dispose();
             fabricCanvasRef.current = null;
         };
@@ -132,251 +157,191 @@ const GlazierDrawing = () => {
 
     const setCanvasRef = (node) => {
         canvasRef.current = node;
-        if (node) {
-            setCanvasMounted(true);
-        }
+        if (node) setCanvasMounted(true);
     };
 
-    // Undo Execution
+    /* ---------- Undo / redo ---------- */
     const handleUndo = useCallback(() => {
         const canvas = fabricCanvasRef.current;
         if (!canvas || undoStackRef.current.length <= 1) {
-            toast.error("Nothing more to undo");
+            toast.error('Nothing more to undo');
             return;
         }
-
         isPerformingAction.current = true;
-        const currentState = undoStackRef.current.pop();
-        redoStackRef.current.push(currentState);
-
+        redoStackRef.current.push(undoStackRef.current.pop());
         const previousState = undoStackRef.current[undoStackRef.current.length - 1];
-
-        canvas.loadFromJSON(previousState).then(() => {
-            canvas.renderAll();
-            isPerformingAction.current = false;
-        }).catch((err) => {
-            console.error("Undo error:", err);
-            isPerformingAction.current = false;
-        });
+        canvas.loadFromJSON(previousState)
+            .then(() => canvas.renderAll())
+            .catch((err) => console.error('Undo error:', err))
+            .finally(() => { isPerformingAction.current = false; syncHistoryInfo(); });
     }, []);
 
-    // Redo Execution
     const handleRedo = useCallback(() => {
         const canvas = fabricCanvasRef.current;
         if (!canvas || redoStackRef.current.length === 0) {
-            toast.error("Nothing more to redo");
+            toast.error('Nothing more to redo');
             return;
         }
-
         isPerformingAction.current = true;
         const nextState = redoStackRef.current.pop();
         undoStackRef.current.push(nextState);
-
-        canvas.loadFromJSON(nextState).then(() => {
-            canvas.renderAll();
-            isPerformingAction.current = false;
-        }).catch((err) => {
-            console.error("Redo error:", err);
-            isPerformingAction.current = false;
-        });
+        canvas.loadFromJSON(nextState)
+            .then(() => canvas.renderAll())
+            .catch((err) => console.error('Redo error:', err))
+            .finally(() => { isPerformingAction.current = false; syncHistoryInfo(); });
     }, []);
 
-    // 3. Dynamic Tool/Brush Switch Handler
+    /* ---------- 3. Tool / brush switch ---------- */
     useEffect(() => {
         const canvas = fabricCanvasRef.current;
         if (!canvas) return;
 
+        canvas.isDrawingMode = activeTool === 'Pen';
         if (activeTool === 'Pen') {
-            canvas.isDrawingMode = true;
-            if (!canvas.freeDrawingBrush) {
-                canvas.freeDrawingBrush = new fabric.PencilBrush(canvas);
-            }
+            if (!canvas.freeDrawingBrush) canvas.freeDrawingBrush = new fabric.PencilBrush(canvas);
             canvas.freeDrawingBrush.color = activeColor;
             canvas.freeDrawingBrush.width = Number(strokeWidth);
-        } else {
-            canvas.isDrawingMode = false;
         }
 
+        // In Erase mode: no selection box, show a "not allowed" style cursor on objects
+        canvas.selection = activeTool === 'Select';
+        canvas.hoverCursor = activeTool === 'Erase' ? 'crosshair' : 'move';
+
         if (activeTool === 'Erase') {
-            const activeObj = canvas.getActiveObject();
-            if (activeObj) {
-                canvas.remove(activeObj);
+            const activeObjects = canvas.getActiveObjects();
+            if (activeObjects.length) {
+                activeObjects.forEach((obj) => canvas.remove(obj));
                 canvas.discardActiveObject();
-                canvas.renderAll();
-                saveState();
+                canvas.requestRenderAll();
             }
         }
-    }, [activeTool, activeColor, strokeWidth, saveState]);
+    }, [activeTool, activeColor, strokeWidth]);
 
     const handleDeleteSelected = useCallback(() => {
         const canvas = fabricCanvasRef.current;
         if (!canvas) return;
         const activeObjects = canvas.getActiveObjects();
         if (activeObjects.length) {
-            activeObjects.forEach(obj => canvas.remove(obj));
+            activeObjects.forEach((obj) => canvas.remove(obj));
             canvas.discardActiveObject();
-            canvas.renderAll();
-            saveState();
+            canvas.requestRenderAll();
         }
-    }, [saveState]);
+    }, []);
 
-    const addShape = (shapeType) => {
+    const addShape = useCallback((shapeType) => {
         const canvas = fabricCanvasRef.current;
         if (!canvas) return;
 
         canvas.isDrawingMode = false;
         setActiveTool('Select');
 
+        const color = colorRef.current;
+        const sw = strokeRef.current;
+        const posX = canvas.getWidth() / 2;
+        const posY = canvas.getHeight() / 2;
         let shape;
-        const width = canvas.getWidth();
-        const height = canvas.getHeight();
-        const posX = width / 2;
-        const posY = height / 2;
 
         if (shapeType === 'Rectangle') {
-            shape = new fabric.Rect({
-                left: posX - 60,
-                top: posY - 50,
-                fill: 'transparent',
-                stroke: activeColor,
-                strokeWidth: strokeWidth,
-                width: 120,
-                height: 100,
-            });
+            shape = new fabric.Rect({ left: posX - 60, top: posY - 50, fill: 'transparent', stroke: color, strokeWidth: sw, width: 120, height: 100 });
         } else if (shapeType === 'Circle') {
-            shape = new fabric.Circle({
-                left: posX - 40,
-                top: posY - 40,
-                fill: 'transparent',
-                stroke: activeColor,
-                strokeWidth: strokeWidth,
-                radius: 40,
-            });
+            shape = new fabric.Circle({ left: posX - 40, top: posY - 40, fill: 'transparent', stroke: color, strokeWidth: sw, radius: 40 });
         } else if (shapeType === 'Line') {
-            shape = new fabric.Line([posX - 75, posY, posX + 75, posY], {
-                stroke: activeColor,
-                strokeWidth: strokeWidth,
-            });
+            shape = new fabric.Line([posX - 75, posY, posX + 75, posY], { stroke: color, strokeWidth: sw });
         } else if (shapeType === 'Text') {
-            shape = new fabric.IText('1200mm', {
-                left: posX - 40,
-                top: posY,
-                fontFamily: 'Arial',
-                fill: activeColor,
-                fontSize: 22,
-            });
+            shape = new fabric.IText('1200mm', { left: posX - 40, top: posY, fontFamily: 'Arial', fill: color, fontSize: 22 });
         }
 
         if (shape) {
             canvas.add(shape);
             canvas.setActiveObject(shape);
-            canvas.renderAll();
-            saveState();
+            canvas.requestRenderAll();
         }
-    };
+    }, []);
 
-    const handleToolSelect = (toolId) => {
-        setActiveTool(toolId);
+    const handleToolSelect = useCallback((toolId) => {
         if (['Rectangle', 'Circle', 'Line', 'Text'].includes(toolId)) {
             addShape(toolId);
+        } else {
+            setActiveTool(toolId);
         }
-    };
+    }, [addShape]);
 
-    // Keyboard Shortcuts Setup
+    /* ---------- Keyboard shortcuts ---------- */
     useEffect(() => {
         const handleKeyDown = (e) => {
-            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+            const canvas = fabricCanvasRef.current;
+            if (canvas?.getActiveObject()?.isEditing) return; // typing inside a text box
 
             const key = e.key.toLowerCase();
             if ((e.ctrlKey || e.metaKey) && key === 'z') {
                 e.preventDefault();
-                if (e.shiftKey) handleRedo();
-                else handleUndo();
-            } else if ((e.ctrlKey || e.metaKey) && key === 'y') {
+                if (e.shiftKey) handleRedo(); else handleUndo();
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && key === 'y') {
                 e.preventDefault();
                 handleRedo();
-            } else if (key === 'v') {
-                handleToolSelect('Select');
-            } else if (key === 'p') {
-                handleToolSelect('Pen');
-            } else if (key === 'r') {
-                addShape('Rectangle');
-            } else if (key === 'c') {
-                addShape('Circle');
-            } else if (key === 'l') {
-                addShape('Line');
-            } else if (key === 't') {
-                addShape('Text');
-            } else if (key === 'e') {
-                handleToolSelect('Erase');
-            } else if (e.key === 'Delete' || e.key === 'Backspace') {
-                handleDeleteSelected();
+                return;
             }
-        };
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
 
+            const map = { v: 'Select', p: 'Pen', r: 'Rectangle', c: 'Circle', l: 'Line', t: 'Text', e: 'Erase' };
+            if (map[key]) handleToolSelect(map[key]);
+            else if (e.key === 'Delete' || e.key === 'Backspace') handleDeleteSelected();
+        };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [handleUndo, handleRedo, handleDeleteSelected]);
+    }, [handleUndo, handleRedo, handleDeleteSelected, handleToolSelect]);
 
     const handleColorChange = (color) => {
         setActiveColor(color);
         const canvas = fabricCanvasRef.current;
         if (!canvas) return;
-
-        if (canvas.freeDrawingBrush) {
-            canvas.freeDrawingBrush.color = color;
-        }
-
+        if (canvas.freeDrawingBrush) canvas.freeDrawingBrush.color = color;
         const activeObj = canvas.getActiveObject();
         if (activeObj) {
-            if (activeObj.type === 'i-text') {
-                activeObj.set({ fill: color });
-            } else {
-                activeObj.set({ stroke: color });
-            }
-            canvas.renderAll();
+            if (activeObj.type === 'i-text' || activeObj.type === 'text') activeObj.set({ fill: color });
+            else activeObj.set({ stroke: color });
+            canvas.requestRenderAll();
             saveState();
         }
     };
 
-    const handleImageUpload = async (e) => {
+    const handleImageUpload = (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
-
         const reader = new FileReader();
-        reader.onload = async (event) => {
+        reader.onload = (event) => {
             const dataUrl = event.target?.result;
             const canvas = fabricCanvasRef.current;
             if (!canvas || typeof dataUrl !== 'string') return;
-
-            try {
-                const imgElement = document.createElement('img');
-                imgElement.src = dataUrl;
-
-                imgElement.onload = () => {
+            const imgElement = document.createElement('img');
+            imgElement.onload = () => {
+                try {
                     const fabricImage = new fabric.FabricImage(imgElement);
                     const canvasW = canvas.getWidth();
                     const canvasH = canvas.getHeight();
                     const scale = Math.min(canvasW / fabricImage.width, canvasH / fabricImage.height);
-
                     fabricImage.scale(scale);
                     fabricImage.set({
                         left: (canvasW - fabricImage.width * scale) / 2,
                         top: (canvasH - fabricImage.height * scale) / 2,
                         selectable: true,
                     });
-
                     canvas.add(fabricImage);
                     canvas.sendObjectToBack(fabricImage);
                     canvas.setActiveObject(fabricImage);
-                    canvas.renderAll();
+                    canvas.requestRenderAll();
                     saveState();
-                    toast.success("Image loaded onto canvas!");
-                };
-            } catch (err) {
-                console.error("Error loading background image", err);
-                toast.error("Failed to load image.");
-            }
+                    toast.success('Image added to the canvas');
+                } catch (err) {
+                    console.error('Error loading background image', err);
+                    toast.error('Failed to load image');
+                }
+            };
+            imgElement.onerror = () => toast.error('Failed to load image');
+            imgElement.src = dataUrl;
         };
         reader.readAsDataURL(file);
         e.target.value = '';
@@ -390,36 +355,37 @@ const GlazierDrawing = () => {
         canvas.renderAll();
         setShowClearModal(false);
         saveState();
-        toast.success("Canvas cleared.");
+        toast.success('Canvas cleared');
     };
 
     const handleSaveSketch = async () => {
-        if (!selectedJobId) return toast.error("Please select a job first");
-
+        if (!selectedJobId) {
+            toast.error('Please select a job first');
+            return;
+        }
         const canvas = fabricCanvasRef.current;
         if (!canvas) return;
 
-        const toastId = toast.loading("Saving sketch to Before Work...");
+        const toastId = toast.loading('Saving sketch to Before Work...');
         setSaving(true);
-
         try {
+            canvas.discardActiveObject();
+            canvas.renderAll();
             const dataUrl = canvas.toDataURL({ format: 'png', quality: 1 });
-            const res = await fetch(dataUrl);
-            const blob = await res.blob();
-            const file = new File([blob], `sketch_${selectedJobId}_${Date.now()}.png`, { type: "image/png" });
+            const blob = await (await fetch(dataUrl)).blob();
+            const file = new File([blob], `sketch_${selectedJobId}_${Date.now()}.png`, { type: 'image/png' });
 
             const formData = new FormData();
             formData.append('file', file);
             formData.append('type', 'before');
 
             await api.post(`/jobs/${selectedJobId}/media`, formData, {
-                headers: { 'Content-Type': 'multipart/form-data' }
+                headers: { 'Content-Type': 'multipart/form-data' },
             });
-
-            toast.success("Sketch saved to Media successfully!", { id: toastId });
+            toast.success('Sketch saved to Media', { id: toastId });
         } catch (error) {
-            console.error("Error saving sketch", error);
-            toast.error("Failed to save sketch", { id: toastId });
+            console.error('Error saving sketch', error);
+            toast.error('Failed to save sketch', { id: toastId });
         } finally {
             setSaving(false);
         }
@@ -430,172 +396,310 @@ const GlazierDrawing = () => {
         navigate(`/glazier/drawing/${id}`, { replace: true });
     };
 
+    // close the clear dialog with Escape
+    useEffect(() => {
+        if (!showClearModal) return undefined;
+        const onKey = (e) => { if (e.key === 'Escape') setShowClearModal(false); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [showClearModal]);
+
+    const noJob = !selectedJobId;
+
     return (
-        <div className="container-fluid px-3 pb-5" style={{ backgroundColor: '#f8f9fa', minHeight: '100vh' }}>
-            <div className="pt-4 mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
-                <div>
-                    <h4 className="fw-bold m-0 text-dark">DRAWING & MARKUP WORKBENCH</h4>
-                    <p className="text-muted small">Draw shapes, annotate blueprints, and save to Before Work.</p>
+        <div className="gw-page">
+            {/* ---------- Heading ---------- */}
+            <div className="gw-head">
+                <div className="min-w-0">
+                    <h2 className="gw-title">Drawing workbench</h2>
+                    <p className="gw-sub">Sketch, measure and mark up photos, then save them to the job.</p>
                 </div>
-                <div>
-                    <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" style={{ display: 'none' }} />
-                    <button className="btn btn-sm btn-outline-primary fw-bold d-flex align-items-center gap-1 shadow-sm" onClick={() => fileInputRef.current?.click()}>
-                        <i className="bi bi-file-earmark-image"></i> Upload Background Image
-                    </button>
-                </div>
+                <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" hidden />
+                <button
+                    type="button"
+                    className="gw-outline-btn"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={noJob}
+                    title="Add a photo or blueprint as background"
+                >
+                    <i className="bi bi-image"></i>
+                    <span className="gw-hide-xs">Add photo</span>
+                </button>
             </div>
 
-            {/* Job Selection */}
-            <div className="mb-4">
-                <label className="small fw-bold text-muted text-uppercase mb-2 d-block">Select Active Job</label>
-                {loading ? (
-                    <div className="d-flex align-items-center gap-2 text-muted small">
-                        <Spinner animation="border" size="sm" /> Loading jobs...
-                    </div>
-                ) : (
-                    <div className="d-flex gap-2 overflow-auto pb-2 custom-scrollbar">
-                        {assignedJobs.map(job => (
-                            <div
+            {/* ---------- Job picker ---------- */}
+            <div className="gw-section-label">Select job</div>
+            {loading ? (
+                <div className="gw-jobs">
+                    {[1, 2, 3].map((i) => <div key={i} className="gw-skel" style={{ width: 160, height: 58, borderRadius: 14, flexShrink: 0 }} />)}
+                </div>
+            ) : assignedJobs.length === 0 ? (
+                <div className="gw-note">
+                    <i className="bi bi-info-circle"></i> No jobs assigned yet. You need a job to save a sketch.
+                </div>
+            ) : (
+                <div className="gw-jobs">
+                    {assignedJobs.map((job) => {
+                        const selected = String(selectedJobId) === String(job.id);
+                        return (
+                            <button
                                 key={job.id}
+                                type="button"
                                 onClick={() => handleJobSelect(job.id)}
-                                className={`p-2 px-3 rounded-3 border transition-all ${selectedJobId == job.id ? 'bg-primary text-white border-primary shadow' : 'bg-white text-dark border-light shadow-sm'}`}
-                                style={{ minWidth: '160px', cursor: 'pointer' }}
+                                className={`gw-job ${selected ? 'active' : ''}`}
+                                aria-pressed={selected}
                             >
-                                <div className={`small fw-bold ${selectedJobId == job.id ? 'text-white-50' : 'text-muted'}`}>
-                                    {job.job_number ? job.job_number.replace(/^JB-?/, '') : job.lead?.order_no?.replace(/^JB-?/, '')}
-                                </div>
-                                <div className="fw-bold text-truncate" style={{ maxWidth: '140px' }}>
-                                    {job.lead?.client_name || job.title || 'No Name'}
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </div>
+                                <span className="gw-job-no">#{jobNumber(job)}</span>
+                                <span className="gw-job-name">{job.lead?.client_name || job.title || 'No name'}</span>
+                                {selected && <i className="bi bi-check-circle-fill gw-job-check"></i>}
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
 
-            <div className={!selectedJobId ? "opacity-50 pointer-events-none" : ""}>
-                {/* Toolbar */}
-                <div className="d-flex align-items-center justify-content-between mb-2 bg-white p-2 rounded-3 shadow-sm border overflow-auto gap-2">
-                    <div className="d-flex gap-1 flex-wrap">
-                        {tools.map(tool => (
+            <div className={`gw-workspace ${noJob ? 'disabled' : ''}`} aria-disabled={noJob}>
+                {/* ---------- Toolbar ---------- */}
+                <div className="gw-toolbar">
+                    <div className="gw-tools" role="toolbar" aria-label="Drawing tools">
+                        {TOOLS.map((tool) => (
                             <button
                                 key={tool.id}
-                                className={`btn btn-sm d-flex align-items-center gap-1 fw-bold ${activeTool === tool.id ? 'btn-primary' : 'btn-light text-muted'}`}
+                                type="button"
+                                className={`gw-tool ${activeTool === tool.id ? 'active' : ''}`}
                                 onClick={() => handleToolSelect(tool.id)}
-                                style={{ whiteSpace: 'nowrap' }}
+                                title={`${tool.label} (${tool.key})`}
+                                aria-label={tool.label}
+                                aria-pressed={activeTool === tool.id}
                             >
                                 <i className={`bi ${tool.icon}`}></i>
-                                <span>{tool.label}</span>
+                                <span className="gw-tool-label">{tool.label}</span>
                             </button>
                         ))}
                     </div>
 
-                    <div className="border-start ps-2 d-flex gap-1 align-items-center flex-shrink-0">
-                        <button className="btn btn-sm btn-light border text-secondary" title="Undo (Ctrl+Z)" onClick={handleUndo}>
-                            <i className="bi bi-arrow-counterclockwise me-1"></i> Undo
+                    <div className="gw-history">
+                        <button type="button" className="gw-mini" onClick={handleUndo} disabled={!historyInfo.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
+                            <i className="bi bi-arrow-counterclockwise"></i>
                         </button>
-                        <button className="btn btn-sm btn-light border text-secondary" title="Redo (Ctrl+Y)" onClick={handleRedo}>
-                            <i className="bi bi-arrow-clockwise me-1"></i> Redo
+                        <button type="button" className="gw-mini" onClick={handleRedo} disabled={!historyInfo.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">
+                            <i className="bi bi-arrow-clockwise"></i>
                         </button>
-                        <button className="btn btn-sm btn-outline-danger" title="Delete Selected (Delete/Backspace)" onClick={handleDeleteSelected}>
-                            <i className="bi bi-trash"></i>
+                        <button type="button" className="gw-mini danger" onClick={handleDeleteSelected} title="Delete selected (Delete)" aria-label="Delete selected">
+                            <i className="bi bi-trash3"></i>
                         </button>
-                        <button className="btn btn-sm btn-danger fw-bold" title="Clear Canvas" onClick={() => setShowClearModal(true)}>
-                            Clear All
+                        <button type="button" className="gw-mini danger-solid" onClick={() => setShowClearModal(true)} title="Clear all" aria-label="Clear all">
+                            <i className="bi bi-x-lg"></i>
+                            <span className="gw-hide-xs">Clear</span>
                         </button>
                     </div>
                 </div>
 
-                {/* Styling Options */}
-                <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 px-2 bg-white p-2 rounded-3 border shadow-sm">
-                    <div className="d-flex align-items-center gap-2">
-                        <span className="text-muted small fw-bold">COLOR:</span>
-                        <div className="d-flex gap-1 gap-sm-2">
-                            {colors.map(c => (
-                                <div
-                                    key={c}
-                                    onClick={() => handleColorChange(c)}
-                                    style={{
-                                        width: '22px',
-                                        height: '22px',
-                                        backgroundColor: c,
-                                        borderRadius: '50%',
-                                        border: activeColor === c ? '2px solid #0d6efd' : '1px solid #ccc',
-                                        transform: activeColor === c ? 'scale(1.15)' : 'none',
-                                        transition: 'all 0.15s ease-in-out',
-                                        cursor: 'pointer',
-                                        flexShrink: 0
-                                    }}
-                                />
-                            ))}
-                        </div>
+                {/* ---------- Style row ---------- */}
+                <div className="gw-style">
+                    <div className="gw-colors" aria-label="Colour">
+                        {COLORS.map((c) => (
+                            <button
+                                key={c}
+                                type="button"
+                                className={`gw-swatch ${activeColor === c ? 'active' : ''}`}
+                                style={{ backgroundColor: c }}
+                                onClick={() => handleColorChange(c)}
+                                aria-label={`Colour ${c}`}
+                                aria-pressed={activeColor === c}
+                            />
+                        ))}
                     </div>
-
-                    <div className="d-flex align-items-center gap-2 flex-grow-1" style={{ minWidth: '140px' }}>
-                        <span className="text-muted small fw-bold">STROKE ({strokeWidth}px):</span>
+                    <div className="gw-stroke">
+                        <span className="gw-stroke-preview">
+                            <span style={{ width: Math.max(4, strokeWidth * 1.6), height: Math.max(4, strokeWidth * 1.6), background: activeColor === '#ffffff' ? '#cbd5e1' : activeColor }} />
+                        </span>
                         <input
                             type="range"
-                            className="form-range flex-grow-1"
+                            className="gw-range"
                             min="1"
                             max="15"
                             value={strokeWidth}
-                            onChange={(e) => setStrokeWidth(parseInt(e.target.value))}
-                            style={{ minWidth: '60px' }}
+                            onChange={(e) => setStrokeWidth(parseInt(e.target.value, 10))}
+                            aria-label="Stroke width"
                         />
+                        <span className="gw-stroke-val">{strokeWidth}px</span>
                     </div>
                 </div>
 
-                {/* Canvas Container */}
-                <div
-                    ref={containerRef}
-                    className="bg-white rounded-4 border mb-4 shadow-sm overflow-hidden"
-                    style={{ width: '100%', height: '52vh', position: 'relative' }}
-                >
+                {/* ---------- Canvas ---------- */}
+                <div ref={containerRef} className="gw-canvas-box">
                     <canvas ref={setCanvasRef} />
-                    {loading && (
-                        <div
-                            className="d-flex align-items-center justify-content-center"
-                            style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(255,255,255,0.7)' }}
-                        >
-                            <Spinner animation="border" variant="primary" />
+                    {(loading || noJob) && (
+                        <div className="gw-canvas-overlay">
+                            {loading ? (
+                                <Spinner animation="border" style={{ color: '#34497e' }} />
+                            ) : (
+                                <div className="gw-overlay-card">
+                                    <i className="bi bi-hand-index"></i>
+                                    <span>Select a job above to start drawing</span>
+                                </div>
+                            )}
                         </div>
                     )}
+                    <span className="gw-tool-hint">
+                        <i className={`bi ${TOOLS.find((t) => t.id === activeTool)?.icon}`}></i>
+                        {activeTool === 'Erase' ? 'Tap a shape to erase it' : TOOLS.find((t) => t.id === activeTool)?.label}
+                    </span>
                 </div>
 
-                {/* Save Button */}
-                <button
-                    onClick={handleSaveSketch}
-                    disabled={!selectedJobId || saving}
-                    className="btn w-100 py-3 fw-bold text-white shadow-lg border-0"
-                    style={{ backgroundColor: '#2b3b6c', borderRadius: '12px' }}
-                >
-                    {saving ? <Spinner size="sm" className="me-2" /> : <i className="bi bi-cloud-arrow-up-fill me-2"></i>}
+                {/* ---------- Save ---------- */}
+                <button type="button" onClick={handleSaveSketch} disabled={noJob || saving} className="gw-save">
+                    {saving ? <Spinner size="sm" /> : <i className="bi bi-cloud-arrow-up-fill"></i>}
                     Save to Before Work
                 </button>
             </div>
 
-            {/* Clear Modal Confirmation */}
+            {/* ---------- Clear confirmation ---------- */}
             {showClearModal && (
-                <div className="modal d-block bg-dark bg-opacity-50" style={{ zIndex: 1050 }}>
-                    <div className="modal-dialog modal-dialog-centered modal-sm">
-                        <div className="modal-content border-0 shadow">
-                            <div className="modal-body text-center p-4">
-                                <i className="bi bi-exclamation-triangle text-warning display-4 mb-2"></i>
-                                <h6 className="fw-bold mb-2">Clear Canvas?</h6>
-                                <p className="text-muted small mb-3">Are you sure you want to erase everything? This action will reset history.</p>
-                                <div className="d-flex gap-2 justify-content-center">
-                                    <button className="btn btn-sm btn-light px-3" onClick={() => setShowClearModal(false)}>
-                                        Cancel
-                                    </button>
-                                    <button className="btn btn-sm btn-danger px-3" onClick={confirmClearCanvas}>
-                                        Clear All
-                                    </button>
-                                </div>
-                            </div>
+                <div className="gw-modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowClearModal(false); }}>
+                    <div className="gw-modal" role="dialog" aria-modal="true" aria-labelledby="gw-clear-title">
+                        <span className="gw-modal-icon"><i className="bi bi-exclamation-triangle"></i></span>
+                        <h3 id="gw-clear-title" className="gw-modal-title">Clear the canvas?</h3>
+                        <p className="gw-modal-text">Everything on the canvas will be erased. You can still undo this.</p>
+                        <div className="gw-modal-actions">
+                            <button type="button" className="gw-btn" onClick={() => setShowClearModal(false)}>Cancel</button>
+                            <button type="button" className="gw-btn danger" onClick={confirmClearCanvas}>Clear all</button>
                         </div>
                     </div>
                 </div>
             )}
+
+            <style>{`
+                .gw-page { --gw-navy: #34497e; --gw-text: #2f3542; --gw-muted: #8a94a6; --gw-border: #eef1f5; color: var(--gw-text); }
+                .min-w-0 { min-width: 0; }
+
+                .gw-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+                .gw-title { font-size: 1.25rem; font-weight: 700; margin: 0; }
+                .gw-sub { font-size: .8rem; color: var(--gw-muted); margin: 2px 0 0; }
+                .gw-outline-btn {
+                    flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px;
+                    border-radius: 12px; border: 1px solid #dfe5ee; background: #fff; color: var(--gw-navy); font-weight: 600; font-size: .84rem;
+                }
+                .gw-outline-btn:hover:not(:disabled) { background: #f4f6fa; }
+                .gw-outline-btn:disabled { opacity: .5; }
+
+                .gw-section-label { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--gw-muted); margin-bottom: 8px; }
+                .gw-jobs { display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 8px; margin-bottom: 12px; scrollbar-width: thin; }
+                .gw-job {
+                    position: relative; flex-shrink: 0; width: 170px; text-align: left; padding: 10px 14px; border-radius: 14px;
+                    border: 1px solid #e5e9f0; background: #fff; display: flex; flex-direction: column; gap: 2px;
+                    transition: all .15s ease;
+                }
+                .gw-job:hover { border-color: #c9d3e4; }
+                .gw-job.active { background: var(--gw-navy); border-color: var(--gw-navy); color: #fff; box-shadow: 0 8px 18px rgba(52,73,126,.25); }
+                .gw-job-no { font-size: .72rem; font-weight: 700; color: var(--gw-muted); }
+                .gw-job.active .gw-job-no { color: rgba(255,255,255,.7); }
+                .gw-job-name { font-size: .88rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 18px; }
+                .gw-job-check { position: absolute; top: 10px; right: 10px; font-size: .9rem; }
+                .gw-note { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-radius: 14px; background: #fff4e0; color: #8a5300; font-size: .82rem; margin-bottom: 12px; }
+
+                .gw-workspace { display: flex; flex-direction: column; gap: 10px; }
+                .gw-workspace.disabled .gw-toolbar, .gw-workspace.disabled .gw-style { opacity: .5; pointer-events: none; }
+
+                /* toolbar */
+                .gw-toolbar, .gw-style {
+                    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+                    background: #fff; border: 1px solid var(--gw-border); border-radius: 16px; padding: 8px;
+                    box-shadow: 0 1px 2px rgba(16,24,40,.04);
+                }
+                .gw-tools { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1 1 auto; }
+                .gw-tools::-webkit-scrollbar { display: none; }
+                .gw-tool {
+                    flex-shrink: 0; height: 40px; min-width: 40px; padding: 0 10px; border: 0; border-radius: 11px;
+                    background: transparent; color: #5b6575; font-size: .82rem; font-weight: 600;
+                    display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: all .15s ease;
+                }
+                .gw-tool i { font-size: 1rem; }
+                .gw-tool:hover { background: #f4f6fa; color: var(--gw-text); }
+                .gw-tool.active { background: var(--gw-navy); color: #fff; box-shadow: 0 4px 10px rgba(52,73,126,.25); }
+                .gw-history { display: flex; gap: 4px; flex-shrink: 0; }
+                .gw-mini {
+                    height: 40px; min-width: 40px; padding: 0 10px; border-radius: 11px; border: 1px solid #e5e9f0; background: #fff;
+                    color: #5b6575; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: .82rem; font-weight: 600;
+                }
+                .gw-mini:hover:not(:disabled) { background: #f4f6fa; }
+                .gw-mini:disabled { opacity: .4; }
+                .gw-mini.danger { color: #c62828; }
+                .gw-mini.danger:hover { background: #fdecec; border-color: #f7c9c9; }
+                .gw-mini.danger-solid { background: #fdecec; border-color: #f7c9c9; color: #c62828; }
+
+                /* style row */
+                .gw-colors { display: flex; align-items: center; gap: 8px; padding-left: 4px; }
+                .gw-swatch {
+                    width: 28px; height: 28px; border-radius: 50%; border: 2px solid #fff; padding: 0;
+                    box-shadow: 0 0 0 1px #d5dbe5; transition: transform .12s ease, box-shadow .12s ease;
+                }
+                .gw-swatch.active { transform: scale(1.12); box-shadow: 0 0 0 2px var(--gw-navy); }
+                .gw-stroke { display: flex; align-items: center; gap: 10px; flex: 1 1 180px; min-width: 160px; max-width: 320px; padding-right: 4px; }
+                .gw-stroke-preview { width: 28px; height: 28px; border-radius: 8px; background: #f4f6fa; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+                .gw-stroke-preview span { border-radius: 50%; }
+                .gw-range { flex: 1; min-width: 0; accent-color: var(--gw-navy); }
+                .gw-stroke-val { font-size: .76rem; font-weight: 700; color: #5b6575; min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+
+                /* canvas */
+                .gw-canvas-box {
+                    position: relative; width: 100%; height: 56vh; min-height: 320px; border-radius: 18px; overflow: hidden;
+                    background: #fff; border: 1px solid #e5e9f0; box-shadow: 0 8px 24px rgba(16,24,40,.06);
+                    background-image: radial-gradient(#e7ebf2 1px, transparent 1px); background-size: 18px 18px;
+                    touch-action: none;
+                }
+                .gw-canvas-overlay { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; background: rgba(246,248,251,.75); backdrop-filter: blur(1px); }
+                .gw-overlay-card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 20px; border-radius: 16px; background: #fff; box-shadow: 0 8px 24px rgba(16,24,40,.10); font-size: .86rem; font-weight: 600; color: #4b5563; text-align: center; }
+                .gw-overlay-card i { font-size: 1.6rem; color: var(--gw-navy); }
+                .gw-tool-hint {
+                    position: absolute; left: 10px; bottom: 10px; z-index: 2; pointer-events: none;
+                    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px;
+                    background: rgba(47,53,66,.78); color: #fff; font-size: .72rem; font-weight: 600;
+                }
+
+                .gw-save {
+                    width: 100%; height: 52px; border: 0; border-radius: 14px; background: var(--gw-navy); color: #fff;
+                    font-weight: 700; font-size: .95rem; display: flex; align-items: center; justify-content: center; gap: 8px;
+                    box-shadow: 0 10px 22px rgba(52,73,126,.28); transition: filter .15s ease, transform .1s ease;
+                }
+                .gw-save:hover:not(:disabled) { filter: brightness(1.08); }
+                .gw-save:active:not(:disabled) { transform: scale(.99); }
+                .gw-save:disabled { opacity: .55; box-shadow: none; cursor: not-allowed; }
+
+                /* modal */
+                .gw-modal-overlay { position: fixed; inset: 0; z-index: 2000; background: rgba(15,23,42,.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
+                .gw-modal { width: 100%; max-width: 340px; background: #fff; border-radius: 20px; padding: 24px 20px 18px; text-align: center; box-shadow: 0 24px 60px rgba(15,23,42,.35); animation: gwPop .18s ease; }
+                .gw-modal-icon { width: 54px; height: 54px; border-radius: 16px; background: #fff4e0; color: #d08700; display: inline-flex; align-items: center; justify-content: center; font-size: 1.5rem; margin-bottom: 10px; }
+                .gw-modal-title { font-size: 1.02rem; font-weight: 700; margin: 0 0 4px; }
+                .gw-modal-text { font-size: .82rem; color: var(--gw-muted); margin: 0 0 16px; }
+                .gw-modal-actions { display: flex; gap: 8px; }
+                .gw-btn { flex: 1; height: 42px; border-radius: 12px; border: 1px solid #e5e9f0; background: #fff; font-weight: 600; font-size: .86rem; color: var(--gw-text); }
+                .gw-btn.danger { background: #d32f2f; border-color: #d32f2f; color: #fff; }
+                @keyframes gwPop { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+
+                .gw-skel { background: linear-gradient(90deg, #eef1f4 25%, #e3e7eb 50%, #eef1f4 75%); background-size: 200% 100%; animation: gwShimmer 1.4s infinite; }
+                @keyframes gwShimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+
+                /* phones: icon-only tools, taller canvas */
+                @media (max-width: 767.98px) {
+                    .gw-tool-label { display: none; }
+                    .gw-tool { width: 42px; padding: 0; }
+                    .gw-toolbar { flex-wrap: nowrap; }
+                    .gw-tools { gap: 2px; }
+                    .gw-history { gap: 2px; }
+                    .gw-mini { min-width: 38px; padding: 0 8px; }
+                    .gw-canvas-box { height: 58vh; }
+                    .gw-stroke { max-width: none; }
+                }
+                @media (max-width: 420px) {
+                    .gw-hide-xs { display: none; }
+                    .gw-toolbar { flex-wrap: wrap; }
+                    .gw-tools { flex: 1 1 100%; justify-content: space-between; }
+                    .gw-history { flex: 1 1 100%; justify-content: flex-end; }
+                }
+                @media (prefers-reduced-motion: reduce) { .gw-skel { animation: none; } .gw-modal { animation: none; } }
+            `}</style>
         </div>
     );
 };

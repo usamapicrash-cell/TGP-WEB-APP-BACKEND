@@ -11,24 +11,66 @@ use Illuminate\Support\Facades\Log;
 
 class JobChatController extends Controller
 {
+    /**
+     * Is user admin hai?
+     */
+    private function isAdmin($user): bool
+    {
+        if (!$user) return false;
+        $roleName = is_object($user->role) ? $user->role->name : $user->role;
+        return strtolower((string) $roleName) === 'admin';
+    }
+
+    /**
+     * Kya ye user is job par assigned glazier hai? (pivot `glaziers` ya purana `glazier_id` column)
+     */
+    private function isAssignedGlazier(GJob $job, $user): bool
+    {
+        if (!$user) return false;
+        if ((int) $job->glazier_id === (int) $user->id) return true;
+        return $job->glaziers()->where('users.id', $user->id)->exists();
+    }
+
+    /**
+     * Har job par har glazier ka apna ek thread hota hai (job_chats.glazier_id).
+     *
+     * - Admin: jis glazier ka thread kholna hai uski id frontend `glazier_id` mein bhejta hai.
+     * - Glazier: hamesha APNA thread — frontend kuch bheje ya na bheje, id khud yahan set hoti hai.
+     *
+     * Pehle glazier ki taraf se glazier_id nahi jati thi, is liye uske messages NULL thread mein
+     * save hote the aur admin (jo glazier_id wala thread dekhta hai) ko nazar nahi aate the — aur ulta bhi.
+     */
+    private function resolveThreadGlazierId(Request $request, GJob $job): ?int
+    {
+        $user = auth()->user();
+
+        if (!$this->isAdmin($user) && $this->isAssignedGlazier($job, $user)) {
+            return (int) $user->id;
+        }
+
+        $id = $request->input('glazier_id', $request->query('glazier_id'));
+        return $id ? (int) $id : null;
+    }
+
     public function getConversations()
     {
         $user = auth()->user();
         $userId = $user->id;
-        
-        $roleName = is_object($user->role) ? $user->role->name : $user->role;
 
         \App\Models\UserNotification::where('user_id', $userId)
             ->where('type', 'chat_message')
             ->delete();
-        
+
         $query = GJob::with(['glaziers', 'lead:id,client_name,lead_number', 'glazier:id,name']);
 
-        if ($roleName !== 'admin') {  
-            $query->whereHas('glaziers', function($q) use ($userId) {
-                $q->where('users.id', $userId);
-            })->orWhere('glazier_id', $userId);
-        }  
+        if (!$this->isAdmin($user)) {
+            // Brackets zaroori hain taake orWhere baqi conditions ko na tor de
+            $query->where(function ($q) use ($userId) {
+                $q->whereHas('glaziers', function ($sq) use ($userId) {
+                    $sq->where('users.id', $userId);
+                })->orWhere('glazier_id', $userId);
+            });
+        }
 
         $jobs = $query->get();
         $formatted = collect();
@@ -38,13 +80,17 @@ class JobChatController extends Controller
 
             // Agar koi glazier assigned nahi hai, toh is job ko skip kar dein
             if ($glaziersList->isEmpty()) {
-                continue; 
+                continue;
             }
 
-            // Sirf assigned glaziers ki entries banengi
+            // Glazier ko sirf apna thread dikhe, doosre glaziers ke nahi
+            if (!$this->isAdmin($user)) {
+                $glaziersList = $glaziersList->where('id', $userId);
+            }
+
             foreach ($glaziersList as $glz) {
-                $lastMessage = $job->chats()->where('glazier_id', $glz->id)->latest()->first();
-                
+                $lastMessage = $this->threadQuery($job, $glz->id)->latest()->first();
+
                 $formatted->push([
                     'id' => $job->id,
                     'glazier_id' => $glz->id,
@@ -54,7 +100,7 @@ class JobChatController extends Controller
                         'customer_name' => ($job->lead->client_name ?? 'Customer') . " [{$glz->name}]",
                         'lead_number' => $job->lead->lead_number ?? 'N/A',
                     ],
-                    'last_msg' => $lastMessage ? $lastMessage->message : 'No messages yet. Start chat!', // 👈 Yahan arrow operator laga diya hai
+                    'last_msg' => $lastMessage ? $lastMessage->message : 'No messages yet. Start chat!',
                     'last_msg_at' => $lastMessage ? $lastMessage->created_at : $job->created_at,
                 ]);
             }
@@ -68,23 +114,42 @@ class JobChatController extends Controller
         ]);
     }
 
-    public function index(Request $request, GJob $job)
+    /**
+     * Ek glazier ke thread ki query.
+     * Purane messages jo glazier ne bheje the aur galti se glazier_id NULL ke saath save hue,
+     * woh bhi isi thread mein dikhenge (sender = wahi glazier).
+     */
+    private function threadQuery(GJob $job, ?int $glazierId)
     {
-        $glazierId = $request->query('glazier_id');
-        
-        $query = $job->chats()->with('sender')->orderBy('created_at', 'asc');
-        
+        $query = $job->chats();
+
         if ($glazierId) {
-            $query->where('glazier_id', $glazierId);
+            $query->where(function ($q) use ($glazierId) {
+                $q->where('glazier_id', $glazierId)
+                  ->orWhere(function ($legacy) use ($glazierId) {
+                      $legacy->whereNull('glazier_id')->where('sender_id', $glazierId);
+                  });
+            });
         } else {
             $query->whereNull('glazier_id');
         }
 
-        $chats = $query->get();
+        return $query;
+    }
+
+    public function index(Request $request, GJob $job)
+    {
+        $glazierId = $this->resolveThreadGlazierId($request, $job);
+
+        $chats = $this->threadQuery($job, $glazierId)
+            ->with('sender')
+            ->orderBy('created_at', 'asc')
+            ->get();
 
         return response()->json([
             'success' => true,
             'job_id' => $job->id,
+            'glazier_id' => $glazierId,
             'chats' => $chats,
             'current_user_id' => auth()->id()
         ]);
@@ -98,9 +163,13 @@ class JobChatController extends Controller
             'glazier_id' => 'nullable|exists:users,id'
         ]);
 
+        if (!$request->filled('message') && !$request->hasFile('attachment')) {
+            return response()->json(['message' => 'Message or attachment is required.'], 422);
+        }
+
         $user = auth()->user();
         $attachmentPath = null;
-        $glazierId = $request->glazier_id;
+        $glazierId = $this->resolveThreadGlazierId($request, $job);
 
         if ($request->hasFile('attachment')) {
             $attachmentPath = $request->file('attachment')->store('job-media', 'public');
@@ -125,13 +194,15 @@ class JobChatController extends Controller
             'action' => 'Sent chat message' . ($attachmentPath ? ' with attachment' : '')
         ]);
 
-        $roleName = is_object($user->role) ? $user->role->name : $user->role;
-        $receiverId = ($roleName === 'admin') ? ($glazierId ?? $job->glazier_id) : ($job->lead->created_by ?? null);
+        // Notification: admin -> us thread ka glazier; glazier -> lead banane wala (office)
+        $receiverId = $this->isAdmin($user)
+            ? ($glazierId ?? $job->glazier_id)
+            : ($job->lead->created_by ?? null);
 
-        if ($receiverId) {
+        if ($receiverId && (int) $receiverId !== (int) $user->id) {
             \App\Models\UserNotification::create([
                 'title' => 'New Message - ' . $job->job_number,
-                'msg' => "{$user->name} sent a new message: " . \Str::limit($chat->message, 50),
+                'msg' => "{$user->name} sent a new message: " . \Str::limit($chat->message ?: 'Attachment', 50),
                 'type' => 'chat_message',
                 'user_id' => $receiverId,
                 'from_user_id' => auth()->id(),

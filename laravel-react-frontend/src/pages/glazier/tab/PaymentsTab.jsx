@@ -1,219 +1,242 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import api from '../../../api/axios';
 import StatusHandler from '../../../components/StatusHandler';
 import ManualPaymentModal from '../../admin/modal/ManualPaymentModal';
 import HelcimLinkModal from '../../admin/modal/HelcimLinkModal';
 import { toast } from 'react-hot-toast';
 
+const money = (n, digits = 2) =>
+    `$${(parseFloat(n) || 0).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+
 const PaymentsTab = ({ leadId, leadValue }) => {
     const [isHelcimModalOpen, setIsHelcimModalOpen] = useState(false);
+    const [isModalOpen, setIsModalOpen] = useState(false);
     const [invoices, setInvoices] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
-    const [isModalOpen, setIsModalOpen] = useState(false);
     const [currentLeadValue, setCurrentLeadValue] = useState(leadValue || 0);
+    const [busyId, setBusyId] = useState(null);
 
-    const fetchInvoices = async () => {
-        if (!leadId) return;
+    const fetchInvoices = useCallback(async () => {
+        if (!leadId) { setLoading(false); return; }
         setLoading(true);
         try {
             const [invoicesRes, leadRes] = await Promise.all([
                 api.get(`/leads/${leadId}/invoices`),
-                api.get(`/lead/${leadId}`)
+                api.get(`/lead/${leadId}`),
             ]);
-            setInvoices(invoicesRes.data || []);
-            const leadData = leadRes.data;
-            if (leadData && leadData.value) {
-                setCurrentLeadValue(leadData.value);
-            }
+            setInvoices(Array.isArray(invoicesRes.data) ? invoicesRes.data : []);
+            if (leadRes.data?.value) setCurrentLeadValue(leadRes.data.value);
             setError(null);
         } catch (err) {
             setError(err);
         } finally {
             setLoading(false);
         }
-    };
+    }, [leadId]);
 
-    useEffect(() => { fetchInvoices(); }, [leadId]);
+    useEffect(() => { fetchInvoices(); }, [fetchInvoices]);
 
     const stats = useMemo(() => {
-        const totalContract = parseFloat(currentLeadValue || 0);
-        const totalPaid = invoices.reduce((acc, inv) => acc + parseFloat(inv.paid_amount || 0), 0);
-        return {
-            total: totalContract,
-            paid: totalPaid,
-            balance: Math.max(0, totalContract - totalPaid)
-        };
+        const total = parseFloat(currentLeadValue || 0);
+        const paid = invoices.reduce((acc, inv) => acc + parseFloat(inv.paid_amount || 0), 0);
+        return { total, paid, balance: Math.max(0, total - paid), pct: total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0 };
     }, [invoices, currentLeadValue]);
 
     const handleResendLink = async (id) => {
-        const toastId = toast.loading("Fetching payment link...");
+        // open the tab first so the browser does not block it as a pop-up
+        const win = window.open('', '_blank');
+        setBusyId(`link-${id}`);
+        const toastId = toast.loading('Fetching payment link...');
         try {
             const { data } = await api.post(`/invoice/${id}/resend-link`);
             if (data.checkout_url) {
-                window.open(data.checkout_url, '_blank');
-                toast.success("Payment link opened!", { id: toastId });
+                if (win) win.location.href = data.checkout_url;
+                else window.open(data.checkout_url, '_blank');
+                toast.success('Payment link opened', { id: toastId });
+            } else {
+                if (win) win.close();
+                toast.error('No payment link returned', { id: toastId });
             }
         } catch (err) {
-            toast.error("Failed to fetch link", { id: toastId });
+            if (win) win.close();
+            toast.error('Failed to fetch link', { id: toastId });
+        } finally {
+            setBusyId(null);
         }
     };
 
     const handleViewInvoicePdf = async (id) => {
-        const toastId = toast.loading("Opening PDF...");
+        const win = window.open('', '_blank');
+        setBusyId(`pdf-${id}`);
+        const toastId = toast.loading('Opening PDF...');
         try {
             const response = await api.get(`/invoice/${id}/pdf`, { responseType: 'blob' });
-            const file = new Blob([response.data], { type: 'application/pdf' });
-            const fileURL = URL.createObjectURL(file);
-            window.open(fileURL);
-            toast.success("Invoice PDF Opened", { id: toastId });
-            setTimeout(() => URL.revokeObjectURL(fileURL), 10000);
+            const fileURL = URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+            if (win) win.location.href = fileURL;
+            else window.open(fileURL);
+            toast.success('Invoice PDF opened', { id: toastId });
+            setTimeout(() => URL.revokeObjectURL(fileURL), 60000);
         } catch (err) {
-            toast.error("Could not generate PDF", { id: toastId });
+            if (win) win.close();
+            toast.error('Could not generate PDF', { id: toastId });
+        } finally {
+            setBusyId(null);
         }
     };
 
     return (
-        <div className="animate__animated animate__fadeIn">
-            {/* Summary Cards - Mobile optimized spacing */}
-            <div className="row g-2 g-md-3 mb-4">
-                <SummaryCard title="Contract" amount={stats.total} color="#2b3a67" icon="bi-file-earmark-text" type="primary" />
-                <SummaryCard title="Collected" amount={stats.paid} color="#198754" icon="bi-cash-stack" type="success" />
-                <SummaryCard title="Balance" amount={stats.balance} color="#dc3545" icon="bi-clock-history" type="danger" />
+        <div className="pt-wrap">
+            {/* ---------- Summary ---------- */}
+            <section className="pt-summary">
+                <div className="pt-sum-top">
+                    <div>
+                        <div className="pt-sum-label">Remaining balance</div>
+                        <div className="pt-sum-big">{money(stats.balance)}</div>
+                    </div>
+                    <span className="pt-sum-pct">{stats.pct}% paid</span>
+                </div>
+                <div className="pt-bar"><div className="pt-bar-fill" style={{ width: `${stats.pct}%` }} /></div>
+                <div className="pt-sum-row">
+                    <div><span className="pt-dot" style={{ background: '#fff' }} />Contract <strong>{money(stats.total, 0)}</strong></div>
+                    <div><span className="pt-dot" style={{ background: '#86efac' }} />Collected <strong>{money(stats.paid, 0)}</strong></div>
+                </div>
+            </section>
+
+            {/* ---------- Actions ---------- */}
+            <div className="pt-actions">
+                <button type="button" onClick={() => setIsHelcimModalOpen(true)} className="pt-btn primary" disabled={!leadId}>
+                    <i className="bi bi-send-fill"></i> Send Helcim link
+                </button>
+                <button type="button" onClick={() => setIsModalOpen(true)} className="pt-btn" disabled={!leadId}>
+                    <i className="bi bi-plus-circle"></i> Record payment
+                </button>
             </div>
 
-            {/* Action Buttons - Stacked on mobile */}
-            <div className="row g-2 mb-4">
-                <div className="col-12 col-md-6">
-                    <button onClick={() => setIsHelcimModalOpen(true)} className="btn btn-primary w-100 py-3 shadow-sm border-0 fw-bold d-flex align-items-center justify-content-center" 
-                        style={{ backgroundColor: '#2b3a67', borderRadius: '12px', fontSize: '0.7rem' }}>
-                        <i className="bi bi-send-fill me-2"></i> SEND HELCIM LINK
-                    </button>
-                </div>
-                <div className="col-12 col-md-6">
-                    <button onClick={() => setIsModalOpen(true)} className="btn btn-outline-dark w-100 py-3 fw-bold d-flex align-items-center justify-content-center" 
-                        style={{ borderRadius: '12px', fontSize: '0.7rem' }}>
-                        <i className="bi bi-plus-circle-fill me-2"></i> RECORD MANUAL
-                    </button>
-                </div>
+            {/* ---------- Invoices ---------- */}
+            <div className="pt-section-head">
+                <h3 className="pt-title">Invoices</h3>
+                <span className="pt-count">{invoices.length}</span>
             </div>
 
-            {/* Invoices Section */}
             <StatusHandler loading={loading} error={error} data={invoices}>
-                <div className="mb-4">
-                    <h6 className="fw-bold mb-3 d-md-block d-none">Recent Invoices</h6>
-                    
-                    {/* Desktop Table View */}
-                    <div className="card border-0 shadow-sm d-none d-md-block" style={{ borderRadius: '15px', overflow: 'hidden' }}>
-                        <div className="table-responsive">
-                            <table className="table table-hover align-middle mb-0">
-                                <thead className="bg-light">
-                                    <tr>
-                                        <th className="ps-4 text-muted small fw-bold bg-transparent">INVOICE #</th>
-                                        <th className="text-muted small fw-bold bg-transparent">STATUS</th>
-                                        <th className="text-muted small fw-bold bg-transparent">AMOUNT</th>
-                                        <th className="text-muted small fw-bold bg-transparent">PAID</th>
-                                        <th className="text-end pe-4 text-muted small fw-bold bg-transparent">ACTIONS</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {invoices.map((inv) => (
-                                        <tr key={inv.id}>
-                                            <td className="ps-4 fw-bold">{inv.invoice_number}</td>
-                                            <td><Badge status={inv.status} /></td>
-                                            <td className="fw-semibold">${parseFloat(inv.total_amount).toLocaleString()}</td>
-                                            <td className="text-success fw-medium">${parseFloat(inv.paid_amount).toLocaleString()}</td>
-                                            <td className="text-end pe-4">
-                                                <ActionButtons inv={inv} onPdf={handleViewInvoicePdf} onResend={handleResendLink} />
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
+                {invoices.length === 0 ? (
+                    <div className="pt-card pt-empty">
+                        <span className="pt-empty-icon"><i className="bi bi-receipt"></i></span>
+                        <div className="pt-empty-title">No invoices yet</div>
+                        <div className="pt-muted">Send a Helcim link or record a payment to create one.</div>
                     </div>
+                ) : (
+                    <div className="pt-list">
+                        {invoices.map((inv) => {
+                            const status = (inv.status || '').toUpperCase();
+                            const cls = status === 'PAID' ? 'paid' : status === 'PARTIAL' ? 'partial' : 'due';
+                            const total = parseFloat(inv.total_amount) || 0;
+                            const paid = parseFloat(inv.paid_amount) || 0;
+                            const pct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0;
+                            return (
+                                <div key={inv.id} className={`pt-card pt-invoice ${cls}`}>
+                                    <div className="pt-inv-top">
+                                        <span className="pt-inv-icon"><i className="bi bi-receipt-cutoff"></i></span>
+                                        <div className="min-w-0 flex-grow-1">
+                                            <div className="pt-inv-no">#{inv.invoice_number}</div>
+                                            <div className="pt-muted">{inv.created_at ? new Date(inv.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : ''}</div>
+                                        </div>
+                                        <span className={`pt-badge ${cls}`}>{status || 'DUE'}</span>
+                                    </div>
 
-                    {/* Mobile Card View - Behtreen for Glazier/Mobile users */}
-                    <div className="d-md-none">
-                        {invoices.length > 0 ? invoices.map((inv) => (
-                            <div key={inv.id} className="card border-0 shadow-sm mb-3 p-3" style={{ borderRadius: '15px' }}>
-                                <div className="d-flex justify-content-between align-items-center mb-2">
-                                    <span className="fw-bold text-dark">{inv.invoice_number}</span>
-                                    <Badge status={inv.status} />
-                                </div>
-                                <div className="d-flex justify-content-between mb-3">
-                                    <div>
-                                        <small className="text-muted d-block small-label">AMOUNT</small>
-                                        <span className="fw-bold">${parseFloat(inv.total_amount).toLocaleString()}</span>
+                                    <div className="pt-inv-amounts">
+                                        <div><span className="pt-muted">Amount</span><strong>{money(total)}</strong></div>
+                                        <div><span className="pt-muted">Paid</span><strong className="green">{money(paid)}</strong></div>
+                                        <div><span className="pt-muted">Due</span><strong className={total - paid > 0 ? 'red' : ''}>{money(Math.max(0, total - paid))}</strong></div>
                                     </div>
-                                    <div className="text-end">
-                                        <small className="text-muted d-block small-label">PAID</small>
-                                        <span className="text-success fw-bold">${parseFloat(inv.paid_amount).toLocaleString()}</span>
-                                    </div>
-                                </div>
-                                <div className="d-flex justify-content-between align-items-center pt-2 border-top">
-                                    <small className="text-muted">{new Date(inv.created_at).toLocaleDateString()}</small>
-                                    <div className="d-flex">
-                                        <ActionButtons inv={inv} onPdf={handleViewInvoicePdf} onResend={handleResendLink} mobile />
+                                    <div className="pt-mini-bar"><div style={{ width: `${pct}%` }} /></div>
+
+                                    <div className="pt-inv-actions">
+                                        <button type="button" className="pt-chip" onClick={() => handleViewInvoicePdf(inv.id)} disabled={busyId === `pdf-${inv.id}`}>
+                                            {busyId === `pdf-${inv.id}` ? <span className="spinner-border spinner-border-sm"></span> : <i className="bi bi-file-earmark-pdf-fill red"></i>}
+                                            View PDF
+                                        </button>
+                                        {status !== 'PAID' && (
+                                            <button type="button" className="pt-chip" onClick={() => handleResendLink(inv.id)} disabled={busyId === `link-${inv.id}`}>
+                                                {busyId === `link-${inv.id}` ? <span className="spinner-border spinner-border-sm"></span> : <i className="bi bi-link-45deg"></i>}
+                                                Payment link
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
-                            </div>
-                        )) : (
-                            <div className="text-center py-5 bg-white rounded-4 shadow-sm">
-                                <i className="bi bi-receipt text-muted opacity-25" style={{ fontSize: '2rem' }}></i>
-                                <p className="text-muted small mt-2">No invoices yet.</p>
-                            </div>
-                        )}
+                            );
+                        })}
                     </div>
-                </div>
+                )}
             </StatusHandler>
 
             <HelcimLinkModal isOpen={isHelcimModalOpen} onClose={() => setIsHelcimModalOpen(false)} leadId={leadId} remainingBalance={stats.balance} onSuccess={fetchInvoices} />
             <ManualPaymentModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} leadId={leadId} onPaymentSuccess={fetchInvoices} />
+
+            <style>{`
+                .pt-wrap { --pt-navy: #34497e; --pt-muted: #8a94a6; --pt-border: #eef1f5; color: #2f3542; display: flex; flex-direction: column; gap: 14px; }
+                .min-w-0 { min-width: 0; }
+                .pt-muted { font-size: .74rem; color: var(--pt-muted); }
+                .red { color: #c62828; }
+                .green { color: #1f8a4c; }
+
+                .pt-summary { border-radius: 22px; padding: 18px; color: #fff; background: linear-gradient(135deg, #2b3d6b 0%, #34497e 55%, #4a64a3 100%); box-shadow: 0 12px 26px rgba(52,73,126,.25); }
+                .pt-sum-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+                .pt-sum-label { font-size: .76rem; opacity: .8; }
+                .pt-sum-big { font-size: 1.8rem; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+                .pt-sum-pct { font-size: .74rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.16); white-space: nowrap; }
+                .pt-bar { height: 8px; border-radius: 99px; background: rgba(255,255,255,.2); overflow: hidden; margin: 14px 0 12px; }
+                .pt-bar-fill { height: 100%; border-radius: 99px; background: #86efac; transition: width .4s ease; }
+                .pt-sum-row { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: .78rem; opacity: .95; }
+                .pt-sum-row strong { margin-left: 4px; }
+                .pt-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+                .pt-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+                .pt-btn { height: 48px; border-radius: 14px; border: 1px solid #dfe5ee; background: #fff; color: var(--pt-navy); font-weight: 700; font-size: .86rem; display: flex; align-items: center; justify-content: center; gap: 8px; }
+                .pt-btn:hover:not(:disabled) { background: #f4f6fa; }
+                .pt-btn.primary { background: var(--pt-navy); border-color: var(--pt-navy); color: #fff; box-shadow: 0 8px 18px rgba(52,73,126,.25); }
+                .pt-btn.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--pt-navy); }
+                .pt-btn:disabled { opacity: .5; }
+
+                .pt-section-head { display: flex; align-items: center; gap: 8px; padding: 0 2px; }
+                .pt-title { font-size: .98rem; font-weight: 700; margin: 0; }
+                .pt-count { min-width: 24px; height: 22px; padding: 0 8px; border-radius: 999px; background: rgba(52,73,126,.10); color: var(--pt-navy); font-size: .74rem; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+
+                .pt-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+                @media (min-width: 992px) { .pt-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+                .pt-card { background: #fff; border: 1px solid var(--pt-border); border-radius: 18px; padding: 14px; box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.04); }
+                .pt-inv-top { display: flex; align-items: center; gap: 10px; }
+                .pt-inv-icon { width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: #f1f4f9; color: var(--pt-navy); }
+                .pt-invoice.paid .pt-inv-icon { background: #e7f6ec; color: #1f8a4c; }
+                .pt-invoice.due .pt-inv-icon { background: #fdecec; color: #c62828; }
+                .pt-invoice.partial .pt-inv-icon { background: #fff4e0; color: #b36b00; }
+                .pt-inv-no { font-weight: 700; font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                .pt-badge { font-size: .64rem; font-weight: 800; letter-spacing: .04em; padding: 4px 10px; border-radius: 999px; }
+                .pt-badge.paid { background: #e7f6ec; color: #1f8a4c; }
+                .pt-badge.partial { background: #fff4e0; color: #b36b00; }
+                .pt-badge.due { background: #fdecec; color: #c62828; }
+
+                .pt-inv-amounts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 8px; }
+                .pt-inv-amounts > div { display: flex; flex-direction: column; min-width: 0; }
+                .pt-inv-amounts strong { font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+                .pt-mini-bar { height: 5px; border-radius: 99px; background: #eef1f5; overflow: hidden; }
+                .pt-mini-bar div { height: 100%; border-radius: 99px; background: #1f8a4c; }
+
+                .pt-inv-actions { display: flex; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--pt-border); flex-wrap: wrap; }
+                .pt-chip { height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid #e5e9f0; background: #fff; color: #2f3542; font-size: .78rem; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+                .pt-chip i { color: var(--pt-navy); }
+                .pt-chip i.red { color: #c62828; }
+                .pt-chip:hover:not(:disabled) { background: #f4f6fa; }
+
+                .pt-empty { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 28px 16px; }
+                .pt-empty-icon { width: 52px; height: 52px; border-radius: 16px; background: #f1f4f9; color: #8a94a6; display: flex; align-items: center; justify-content: center; font-size: 1.4rem; margin-bottom: 10px; }
+                .pt-empty-title { font-weight: 700; }
+
+                @media (max-width: 360px) { .pt-actions { grid-template-columns: minmax(0, 1fr); } }
+            `}</style>
         </div>
     );
 };
-
-// --- Sub-Components for Clean Code ---
-
-const Badge = ({ status }) => (
-    <span className={`badge rounded-pill px-3 py-1 ${
-        status === 'PAID' ? 'text-success bg-success-subtle' : 
-        status === 'PARTIAL' ? 'text-warning bg-warning-subtle' : 'text-danger bg-danger-subtle'
-    }`} style={{ fontSize: '9px', fontWeight: '800' }}>
-        {status}
-    </span>
-);
-
-const ActionButtons = ({ inv, onPdf, onResend, mobile = false }) => (
-    <>
-        <button onClick={() => onPdf(inv.id)} className={`btn btn-light rounded-circle me-2 text-danger border-0 ${mobile ? 'p-2' : 'btn-sm'}`} title="PDF">
-            <i className="bi bi-file-earmark-pdf-fill"></i>
-        </button>
-        {inv.status !== 'PAID' && (
-            <button onClick={() => onResend(inv.id)} className={`btn btn-light rounded-circle text-primary border-0 ${mobile ? 'p-2' : 'btn-sm'}`} title="Resend Link">
-                <i className="bi bi-arrow-repeat"></i>
-            </button>
-        )}
-    </>
-);
-
-const SummaryCard = ({ title, amount, color, icon, type }) => (
-    <div className="col-4 col-md-4">
-        <div className="card border-0 shadow-sm p-2 p-md-3 h-100 text-center text-md-start" style={{ borderRadius: '12px', borderBottom: `4px solid ${color}` }}>
-            <div className="d-md-flex justify-content-between align-items-center">
-                <div className="mb-2 mb-md-0">
-                    <label className="text-muted fw-bold d-block mb-1" style={{ fontSize: '0.55rem', letterSpacing: '0.5px' }}>{title.toUpperCase()}</label>
-                    <h6 className={`fw-bold mb-0 text-${type}`} style={{ fontSize: '0.9rem' }}>
-                        ${amount.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                    </h6>
-                </div>
-                <div className={`d-none d-md-flex bg-${type}-subtle rounded-3 p-2 text-${type} align-items-center justify-content-center`} style={{ width: '35px', height: '35px' }}>
-                    <i className={`bi ${icon}`} style={{ fontSize: '1rem' }}></i>
-                </div>
-            </div>
-        </div>
-    </div>
-);
 
 export default PaymentsTab;

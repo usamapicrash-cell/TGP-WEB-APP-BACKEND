@@ -303,9 +303,22 @@ class AppointmentController extends Controller
                 return response()->json(['message' => 'Appointment not found.'], 404);
             }
 
+            // Agar request mein glazier_id bheji hi nahi gayi to purana glazier rakhein (null na karein)
+            $requestedGlazierId = $request->has('glazier_id') ? $request->glazier_id : $appointment->glazier_id;
+
+            // Date/time ko ek hi format mein compare karein.
+            // DB "09:00:00" deta hai aur form "09:00" bhejta hai — seedha compare karne se
+            // har save par "changed" samjha jata tha aur client ko bila wajah reschedule SMS/email chali jati thi.
+            $oldDateNorm = $appointment->date ? date('Y-m-d', strtotime($appointment->date)) : null;
+            $oldTimeNorm = $appointment->time ? date('H:i', strtotime($appointment->time)) : null;
+            $newDateNorm = date('Y-m-d', strtotime($request->date));
+            $newTimeNorm = date('H:i', strtotime($request->time));
+
+            $isDateTimeChanged = ($oldDateNorm !== $newDateNorm) || ($oldTimeNorm !== $newTimeNorm);
+            $isGlazierChanged  = ((string) $appointment->glazier_id !== (string) $requestedGlazierId);
+
             // Conflict Check agar time ya glazier change hua ho
-            $requestedGlazierId = $request->glazier_id;
-            if ($requestedGlazierId && ($appointment->date !== $request->date || $appointment->time !== $request->time || $appointment->glazier_id != $requestedGlazierId)) {
+            if ($requestedGlazierId && ($isDateTimeChanged || $isGlazierChanged)) {
                 $requestedTime = $request->time;
                 $startTimeLimit = date('H:i:s', strtotime($requestedTime . ' -2 hours + 1 minute'));
                 $endTimeLimit = date('H:i:s', strtotime($requestedTime . ' +2 hours - 1 minute'));
@@ -324,10 +337,7 @@ class AppointmentController extends Controller
                 }
             }
 
-            $oldDate   = $appointment->date;
-            $oldTime   = $appointment->time;
             $oldStatus = $appointment->status;
-            $oldGlazier = $appointment->glazier_id;
 
             $appointment->update([
                 'title'       => $request->title,
@@ -341,12 +351,13 @@ class AppointmentController extends Controller
                 'glazier_id'  => $requestedGlazierId,
             ]);
 
-            // Fresh data reload with new glazier relation
-            $appointment->load();
+            // Fresh data reload (naye glazier ke saath).
+            // Pehle yahan `$appointment->load();` tha — load() ko relation ka naam chahiye,
+            // khaali call par "Too few arguments" error aata tha aur save fail ho jata tha.
+            $appointment->refresh();
+            $appointment->load('lead.gjob.activities');
 
-            $isDateTimeChanged = ($oldDate !== $request->date) || ($oldTime !== $request->time);
-            $isStatusChanged   = ($oldStatus !== $request->status);
-            $isGlazierChanged  = ($oldGlazier != $requestedGlazierId);
+            $isStatusChanged = ($oldStatus !== $request->status);
 
             $lead = $appointment->lead;
             $frontendUrl = 'https://theglasspeople.com';
@@ -361,7 +372,7 @@ class AppointmentController extends Controller
                 $this->sendScheduleEmail($appointment, $typeLabel, $approvalLink);
                 
                 // SMS
-                $clientPhone = $lead->phone ?? $lead->client_phone ?? null;
+                $clientPhone = $lead ? ($lead->phone ?? $lead->client_phone ?? null) : null;
                 if ($clientPhone) {
                     $this->sendScheduleSms($clientPhone, $appointment, $approvalLink, 'rescheduled');
                 }
@@ -429,7 +440,7 @@ class AppointmentController extends Controller
             }
 
             // SMS Alert on Delete
-            $clientPhone = $lead->phone ?? $lead->client_phone ?? null;
+            $clientPhone = $lead ? ($lead->phone ?? $lead->client_phone ?? null) : null;
             if ($clientPhone) {
                 $messageText = "The Glass People: Hello {$lead->client_name}, your site visit '{$title}' on {$dateFormatted} at {$timeFormatted} has been cancelled. Contact us to reschedule. Reply STOP to opt out.";
                 $this->sendRawSms($clientPhone, $messageText);

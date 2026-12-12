@@ -1,175 +1,193 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import api from '../../../api/axios';
 import { notify } from '../../../utils/notifier';
 import StatusHandler from '../../../components/StatusHandler';
 import moment from 'moment';
 
+const NOTE_TYPES = [
+    { label: 'General', icon: 'bi-chat-left-text', color: '#34497e', bg: 'rgba(52,73,126,.10)' },
+    { label: 'Measurement', icon: 'bi-rulers', color: '#0b7285', bg: '#e3f6f9' },
+    { label: 'Issue', icon: 'bi-exclamation-triangle', color: '#c62828', bg: '#fdecec' },
+    { label: 'Follow-up', icon: 'bi-telephone-outbound', color: '#b36b00', bg: '#fff4e0' },
+];
+const typeOf = (label) => NOTE_TYPES.find((t) => t.label === label) || NOTE_TYPES[0];
+
 const ActivityTab = ({ leadId }) => {
-    const [noteText, setNoteText] = useState("");
-    const [selectedType, setSelectedType] = useState("General");
+    const [noteText, setNoteText] = useState('');
+    const [selectedType, setSelectedType] = useState('General');
     const [activityLogs, setActivityLogs] = useState([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState(null);
 
-    const noteTypes = [
-        { label: "General", icon: "bi-chat-left-text" },
-        { label: "Measurement", icon: "bi-rulers" },
-        { label: "Issue", icon: "bi-exclamation-triangle" },
-        { label: "Follow-up", icon: "bi-telephone-outbound" }
-    ];
-
-    const fetchLogs = async () => {
+    const fetchLogs = useCallback(async () => {
         try {
             const res = await api.get(`/leads/${leadId}/activities`);
-            setActivityLogs(res.data);
+            setActivityLogs(Array.isArray(res.data) ? res.data : []);
             setError(null);
         } catch (err) {
             setError(err);
         } finally {
             setLoading(false);
         }
-    };
+    }, [leadId]);
 
     useEffect(() => {
         if (leadId) fetchLogs();
-    }, [leadId]);
+        else setLoading(false);
+    }, [leadId, fetchLogs]);
 
     const handleAddNote = async () => {
-        if (!noteText.trim()) return;
+        if (!noteText.trim() || saving) return;
         setSaving(true);
         try {
-            await api.post(`/leads/${leadId}/activities`, {
-                content: noteText,
-                type: selectedType
-            });
-            setNoteText("");
-            notify.success("Note added!");
+            await api.post(`/leads/${leadId}/activities`, { content: noteText.trim(), type: selectedType });
+            setNoteText('');
+            notify.success('Note added');
             fetchLogs();
         } catch (err) {
-            notify.error("Failed to add note");
+            notify.error('Failed to add note');
         } finally {
             setSaving(false);
         }
     };
 
+    const onKeyDown = (e) => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            handleAddNote();
+        }
+    };
+
     return (
-        <div className="animate__animated animate__fadeIn p-1">
-            {/* Input Section - Refined Card */}
-            <div className="card border-0 shadow-sm mb-4" style={{ borderRadius: '16px', overflow: 'hidden' }}>
-                <div className="card-body p-3">
-                    <div className="d-flex align-items-center gap-2 mb-3">
-                        <h6 className="fw-bold mb-0" style={{ color: '#2b3a67' }}>Internal Notes</h6>
-                    </div>
-
-                    <textarea 
-                        className="form-control border-0 bg-light p-3 mb-3 shadow-none" 
-                        rows="3"
-                        placeholder="Type a new observation here..."
-                        value={noteText}
-                        onChange={(e) => setNoteText(e.target.value)}
-                        style={{ borderRadius: '12px', fontSize: '0.9rem' }}
-                    ></textarea>
-
-                    <div className="d-flex flex-column gap-3">
-                        {/* Type Selection - Scrollable on mobile */}
-                        <div className="d-flex gap-2 overflow-auto pb-2 custom-scrollbar">
-                            {noteTypes.map((t) => (
-                                <button
-                                    key={t.label}
-                                    onClick={() => setSelectedType(t.label)}
-                                    className={`btn btn-sm px-3 py-2 rounded-pill border-0 d-flex align-items-center gap-2 transition-all ${
-                                        selectedType === t.label 
-                                        ? 'bg-primary text-white shadow-sm' 
-                                        : 'bg-light text-muted'
-                                    }`}
-                                    style={{ fontSize: '0.75rem', whiteSpace: 'nowrap' }}
-                                >
-                                    <i className={`bi ${t.icon}`}></i>
-                                    {t.label}
-                                </button>
-                            ))}
-                        </div>
-
-                        <button 
-                            className="btn btn-primary w-100 py-2 fw-bold shadow-sm"
-                            onClick={handleAddNote}
-                            disabled={saving || !noteText.trim()}
-                            style={{ backgroundColor: '#2b3a67', borderRadius: '10px', border: 'none' }}
-                        >
-                            {saving ? (
-                                <span className="spinner-border spinner-border-sm me-2"></span>
-                            ) : (
-                                <i className="bi bi-plus-lg me-2"></i>
-                            )}
-                            Post Note
-                        </button>
+        <div className="at-wrap">
+            {/* ---------- New note ---------- */}
+            <section className="at-card">
+                <div className="at-head">
+                    <span className="at-head-icon"><i className="bi bi-journal-plus"></i></span>
+                    <div>
+                        <h3 className="at-title">Internal notes</h3>
+                        <p className="at-sub">Only your team can see these</p>
                     </div>
                 </div>
+
+                <textarea
+                    className="at-textarea"
+                    rows="3"
+                    placeholder="Write a note, measurement or issue…"
+                    value={noteText}
+                    onChange={(e) => setNoteText(e.target.value)}
+                    onKeyDown={onKeyDown}
+                />
+
+                <div className="at-types" role="radiogroup" aria-label="Note type">
+                    {NOTE_TYPES.map((t) => {
+                        const active = selectedType === t.label;
+                        return (
+                            <button
+                                key={t.label}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                onClick={() => setSelectedType(t.label)}
+                                className={`at-type ${active ? 'active' : ''}`}
+                                style={active ? { background: t.bg, color: t.color, borderColor: t.color } : undefined}
+                            >
+                                <i className={`bi ${t.icon}`}></i>
+                                {t.label}
+                            </button>
+                        );
+                    })}
+                </div>
+
+                <button type="button" className="at-post" onClick={handleAddNote} disabled={saving || !noteText.trim()}>
+                    {saving ? <span className="spinner-border spinner-border-sm"></span> : <i className="bi bi-send-fill"></i>}
+                    Post note
+                </button>
+            </section>
+
+            {/* ---------- Timeline ---------- */}
+            <div className="at-section-head">
+                <h3 className="at-title">Activity</h3>
+                <span className="at-count">{activityLogs.length}</span>
             </div>
 
-            <h6 className="fw-bold mb-3 px-1" style={{ color: '#2b3a67' }}>Activity Timeline</h6>
-
-            <StatusHandler loading={loading} error={error} data={activityLogs} loadingText="Loading History">
-                <div className="position-relative ps-3">
-                    {/* Timeline Vertical Line */}
-                    <div className="position-absolute h-100 border-start border-2 opacity-10" style={{ left: '11px', top: '5px', zIndex: 0 }}></div>
-
-                    {activityLogs.length === 0 ? (
-                        <div className="text-center py-4 bg-light rounded-4 border border-dashed">
-                            <i className="bi bi-journal-x fs-2 text-muted opacity-50"></i>
-                            <p className="text-muted small mt-2">No activities logged yet.</p>
-                        </div>
-                    ) : (
-                        activityLogs.map((log) => (
-                            <div key={log.id} className="mb-4 position-relative" style={{ zIndex: 1 }}>
-                                {/* Timeline Dot */}
-                                <div className="position-absolute shadow-sm" style={{ 
-                                    left: '-28px', top: '4px', width: '12px', height: '12px', 
-                                    backgroundColor: '#2b3a67', borderRadius: '50%', border: '2px solid #fff'
-                                }}></div>
-                                
-                                <div className="card border-0 shadow-sm" style={{ borderRadius: '12px' }}>
-                                    <div className="card-body p-3">
-                                        <div className="d-flex justify-content-between align-items-start mb-2">
-                                            <div>
-                                                <span className={`badge rounded-pill mb-2 border-0 ${
-                                                    log.type === 'Issue' ? 'bg-danger text-white' : 
-                                                    log.type === 'Measurement' ? 'bg-info text-dark' : 'bg-secondary-subtle text-dark'
-                                                }`} style={{ fontSize: '0.65rem', fontWeight: '700' }}>
-                                                    {log.type.toUpperCase()}
-                                                </span>
-                                                <div className="d-flex align-items-center gap-2">
-                                                    <div className="bg-light rounded-circle d-flex align-items-center justify-content-center" style={{ width: '24px', height: '24px' }}>
-                                                        <i className="bi bi-person text-muted" style={{ fontSize: '0.75rem' }}></i>
-                                                    </div>
-                                                    <span className="fw-bold text-dark small">{log.user?.name || 'System Admin'}</span>
-                                                </div>
-                                            </div>
-                                            <span className="text-muted" style={{ fontSize: '0.7rem' }}>
+            <StatusHandler loading={loading} error={error} data={activityLogs} loadingText="Loading notes">
+                {activityLogs.length === 0 ? (
+                    <div className="at-card at-empty">
+                        <span className="at-empty-icon"><i className="bi bi-journal-x"></i></span>
+                        <div className="at-empty-title">No notes yet</div>
+                        <div className="at-sub">Notes you add will appear here.</div>
+                    </div>
+                ) : (
+                    <div className="at-timeline">
+                        {activityLogs.map((log) => {
+                            const t = typeOf(log.type);
+                            return (
+                                <div key={log.id} className="at-item">
+                                    <span className="at-dot" style={{ background: t.color }}>
+                                        <i className={`bi ${t.icon}`}></i>
+                                    </span>
+                                    <div className="at-note">
+                                        <div className="at-note-top">
+                                            <span className="at-badge" style={{ background: t.bg, color: t.color }}>{log.type || 'General'}</span>
+                                            <span className="at-time" title={moment(log.created_at).format('MMM DD, YYYY • hh:mm A')}>
                                                 {moment(log.created_at).fromNow()}
                                             </span>
                                         </div>
-                                        
-                                        <div className="bg-light-subtle p-3 rounded-3 border-start border-3" style={{ borderLeftColor: '#2b3a67 !important', backgroundColor: '#fdfdfd' }}>
-                                            <p className="mb-0 text-secondary small leading-normal" style={{ whiteSpace: 'pre-line' }}>
-                                                {log.content}
-                                            </p>
-                                        </div>
-                                        
-                                        <div className="mt-2 text-end">
-                                            <span className="text-muted italic" style={{ fontSize: '0.65rem' }}>
-                                                <i className="bi bi-clock me-1"></i>
-                                                {moment(log.created_at).format('MMM DD • hh:mm A')}
-                                            </span>
+                                        <p className="at-content">{log.content}</p>
+                                        <div className="at-author">
+                                            <span className="at-author-av"><i className="bi bi-person"></i></span>
+                                            {log.user?.name || 'System'}
+                                            <span className="at-dot-sep">•</span>
+                                            {moment(log.created_at).format('MMM DD • hh:mm A')}
                                         </div>
                                     </div>
                                 </div>
-                            </div>
-                        ))
-                    )}
-                </div>
+                            );
+                        })}
+                    </div>
+                )}
             </StatusHandler>
+
+            <style>{`
+                .at-wrap { --at-navy: #34497e; --at-text: #2f3542; --at-muted: #8a94a6; --at-border: #eef1f5; color: var(--at-text); display: flex; flex-direction: column; gap: 14px; }
+                .at-card { background: #fff; border: 1px solid var(--at-border); border-radius: 20px; padding: 16px; box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.04); }
+                .at-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+                .at-head-icon { width: 40px; height: 40px; border-radius: 12px; background: rgba(52,73,126,.10); color: var(--at-navy); display: flex; align-items: center; justify-content: center; font-size: 1.1rem; flex-shrink: 0; }
+                .at-title { font-size: .98rem; font-weight: 700; margin: 0; }
+                .at-sub { font-size: .76rem; color: var(--at-muted); margin: 0; }
+
+                .at-textarea { width: 100%; border: 1px solid #e5e9f0; border-radius: 14px; background: #f8fafc; padding: 12px 14px; font-size: .9rem; resize: vertical; outline: 0; color: var(--at-text); transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease; }
+                .at-textarea:focus { border-color: var(--at-navy); background: #fff; box-shadow: 0 0 0 3px rgba(52,73,126,.10); }
+
+                .at-types { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 12px 0; }
+                .at-types::-webkit-scrollbar { display: none; }
+                .at-type { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid #e5e9f0; background: #fff; color: #6b7280; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+
+                .at-post { width: 100%; height: 46px; border: 0; border-radius: 13px; background: var(--at-navy); color: #fff; font-weight: 700; font-size: .9rem; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 8px 18px rgba(52,73,126,.22); }
+                .at-post:disabled { opacity: .5; box-shadow: none; }
+
+                .at-section-head { display: flex; align-items: center; gap: 8px; padding: 0 2px; }
+                .at-count { min-width: 24px; height: 22px; padding: 0 8px; border-radius: 999px; background: rgba(52,73,126,.10); color: var(--at-navy); font-size: .74rem; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+
+                .at-timeline { position: relative; display: flex; flex-direction: column; gap: 12px; padding-left: 44px; }
+                .at-timeline::before { content: ''; position: absolute; left: 16px; top: 8px; bottom: 8px; width: 2px; background: #e5e9f0; border-radius: 2px; }
+                .at-item { position: relative; }
+                .at-dot { position: absolute; left: -44px; top: 10px; width: 34px; height: 34px; border-radius: 11px; color: #fff; display: flex; align-items: center; justify-content: center; font-size: .85rem; box-shadow: 0 0 0 4px #f6f8fb; }
+                .at-note { background: #fff; border: 1px solid var(--at-border); border-radius: 16px; padding: 12px 14px; }
+                .at-note-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+                .at-badge { font-size: .66rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; text-transform: uppercase; letter-spacing: .03em; }
+                .at-time { font-size: .72rem; color: var(--at-muted); white-space: nowrap; }
+                .at-content { font-size: .88rem; color: #374151; line-height: 1.55; margin: 0 0 8px; white-space: pre-line; word-break: break-word; }
+                .at-author { display: flex; align-items: center; gap: 6px; font-size: .74rem; color: var(--at-muted); flex-wrap: wrap; }
+                .at-author-av { width: 22px; height: 22px; border-radius: 50%; background: #f1f4f9; display: inline-flex; align-items: center; justify-content: center; font-size: .7rem; }
+                .at-dot-sep { opacity: .5; }
+
+                .at-empty { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 28px 16px; }
+                .at-empty-icon { width: 52px; height: 52px; border-radius: 16px; background: #f1f4f9; color: #8a94a6; display: flex; align-items: center; justify-content: center; font-size: 1.4rem; margin-bottom: 10px; }
+                .at-empty-title { font-weight: 700; }
+            `}</style>
         </div>
     );
 };
