@@ -182,6 +182,7 @@ Route::middleware('auth:sanctum')->group(function () {
         // Chat
         // Send chat message
         Route::get('/chat/conversations', [JobChatController::class, 'getConversations']);
+        Route::get('/chat/unread-count', [JobChatController::class, 'unreadCount']); // sidebar badge
         Route::post('/jobs/{job}/chat', [JobChatController::class, 'store']);
 
         // Get all chat messages for a job
