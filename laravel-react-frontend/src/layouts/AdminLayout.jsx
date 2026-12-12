@@ -38,6 +38,9 @@ const AdminLayout = () => {
     const [isCollapsed, setIsCollapsed] = useState(readCollapsed);
     const [faviconError, setFaviconError] = useState(false);
 
+    // Glaziers Chat: unread messages (glazier ki taraf se) ki ginti — sidebar badge ke liye
+    const [chatUnread, setChatUnread] = useState(0);
+
     // QuickBooks Status & Dropdown States
     const [isQbConnected, setIsQbConnected] = useState(false);
     const [showQbDropdown, setShowQbDropdown] = useState(false);
@@ -79,6 +82,28 @@ const AdminLayout = () => {
             fetchNotifications();
         }, 30000);
         return () => clearInterval(interval);
+    }, []);
+
+    // Chat unread ginti: shuru mein, har 15 sec (tab samne ho to), aur jab Messages page "chat:read" event bheje
+    useEffect(() => {
+        const loadChatUnread = async () => {
+            try {
+                const res = await api.get('/chat/unread-count');
+                setChatUnread(Number(res.data?.count) || 0);
+            } catch (e) { /* ignore */ }
+        };
+        loadChatUnread();
+        const id = setInterval(() => {
+            if (document.visibilityState === 'visible') loadChatUnread();
+        }, 15000);
+        const onVisible = () => { if (document.visibilityState === 'visible') loadChatUnread(); };
+        window.addEventListener('chat:read', loadChatUnread);
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            clearInterval(id);
+            window.removeEventListener('chat:read', loadChatUnread);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
     }, []);
 
     useEffect(() => {
@@ -299,7 +324,10 @@ const AdminLayout = () => {
                             )}
                             {section.items.map((item) => {
                                 const isActive = checkIsActive(item.path);
-                                const showBadge = item.path === '/admin/dialer' && unreadMissedCount > 0;
+                                const badgeCount =
+                                    item.path === '/admin/dialer' ? unreadMissedCount :
+                                    item.path === '/admin/messages' ? chatUnread : 0;
+                                const showBadge = badgeCount > 0;
                                 return (
                                     <Link
                                         key={item.path}
@@ -315,7 +343,7 @@ const AdminLayout = () => {
                                             <span className="tgp-nav-label">{item.label}</span>
                                         )}
                                         {showLabels && showBadge && (
-                                            <span className="tgp-nav-badge">{unreadMissedCount}</span>
+                                            <span className="tgp-nav-badge">{badgeCount > 99 ? '99+' : badgeCount}</span>
                                         )}
                                     </Link>
                                 );
@@ -952,7 +980,6 @@ const AdminLayout = () => {
 
                 /* Chhoti height: section titles chhupa do taaki scroll na aaye */
                 @media (min-width: 992px) and (max-height: 760px) {
-                    // .tgp-nav-section-title { display: none; }
                     .tgp-nav-section { padding-top: 4px; margin-bottom: 0; border-top: 1px solid var(--tgp-border); }
                     .tgp-nav-section:first-child { border-top: 0; padding-top: 0; }
                     .tgp-nav-link { height: 38px; }

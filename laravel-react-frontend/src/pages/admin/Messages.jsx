@@ -20,6 +20,23 @@ const formatTime = (iso) => {
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
 
+// Conversation list ke liye chhota waqt: "10:41 AM", "Yesterday", "12 Dec"
+const listTime = (iso) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const today = new Date();
+    const yesterday = new Date();
+    yesterday.setDate(today.getDate() - 1);
+    if (d.toDateString() === today.toDateString()) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+    return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+};
+
+// Layout (sidebar dot) ko batayein ke unread ginti badal gayi
+const notifyChatRead = () => window.dispatchEvent(new Event('chat:read'));
+
+const LIST_POLL_MS = 10000;
+
 const dayLabel = (iso) => {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return 'Earlier';
@@ -65,21 +82,43 @@ const Messages = () => {
 
     const STORAGE_BASE_URL = import.meta.env.VITE_STORAGE_URL;
 
-    useEffect(() => {
-        fetchConversations();
-    }, []);
+    const selectedKeyRef = useRef(null);
 
     const fetchConversations = async () => {
         try {
             const res = await api.get('/chat/conversations');
             const data = res.data.success ? res.data.data : Array.isArray(res.data) ? res.data : [];
-            setConversations(data);
+            // Jo chat abhi khuli hai uski ginti 0 rakhein (server ka mark-read agle fetch par aata hai)
+            const openKey = selectedKeyRef.current;
+            setConversations(
+                data.map((c) => (openKey && `${c.id}-${c.glazier_id || 'none'}` === openKey ? { ...c, unread_count: 0 } : c))
+            );
         } catch (error) {
             console.error('Error', error);
         } finally {
             setLoading(false);
         }
     };
+
+    // List pehli dafa + har 10 sec (sirf jab tab samne ho) taake naye messages aur unread ginti aaye
+    useEffect(() => {
+        fetchConversations();
+        const id = setInterval(() => {
+            if (document.visibilityState === 'visible') fetchConversations();
+        }, LIST_POLL_MS);
+        const onVisible = () => { if (document.visibilityState === 'visible') fetchConversations(); };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            clearInterval(id);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    const totalUnread = useMemo(
+        () => conversations.reduce((sum, c) => sum + (Number(c.unread_count) || 0), 0),
+        [conversations]
+    );
 
     const fetchChat = async (jobId, glazierId, initial = false) => {
         const key = `${jobId}-${glazierId || 'none'}`;
@@ -88,7 +127,10 @@ const Messages = () => {
             const res = await api.get(url);
             if (activeKeyRef.current !== key) return;
             if (res.data.success) {
-                setMessages(res.data.chats);
+                const chats = res.data.chats || [];
+                // Naya message aaya ho to (server ne usay read kar diya) — list aur sidebar dot update
+                if (initial || chats.length !== prevMsgLength.current) notifyChatRead();
+                setMessages(chats);
                 setCurrentUserId(res.data.current_user_id);
             }
         } catch (error) {
@@ -99,7 +141,13 @@ const Messages = () => {
     };
 
     const selectConversation = (conv) => {
-        activeKeyRef.current = `${conv.id}-${conv.glazier_id || 'none'}`;
+        const key = `${conv.id}-${conv.glazier_id || 'none'}`;
+        activeKeyRef.current = key;
+        selectedKeyRef.current = key;
+        // Badge foran hata dein
+        setConversations((prev) =>
+            prev.map((c) => (`${c.id}-${c.glazier_id || 'none'}` === key ? { ...c, unread_count: 0 } : c))
+        );
         prevMsgLength.current = 0;
         firstLoadRef.current = true;
         setMessages([]);
@@ -111,7 +159,9 @@ const Messages = () => {
 
     const closeConversation = () => {
         activeKeyRef.current = null;
+        selectedKeyRef.current = null;
         setSelectedConv(null);
+        fetchConversations();
     };
 
     useEffect(() => {
@@ -232,6 +282,9 @@ const Messages = () => {
                                 </div>
                                 <div className="text-muted" style={{ fontSize: '.7rem' }}>
                                     {loading ? 'Loading…' : `${conversations.length} conversation${conversations.length === 1 ? '' : 's'}`}
+                                    {!loading && totalUnread > 0 && (
+                                        <span className="ms-unread-total">{totalUnread} unread</span>
+                                    )}
                                 </div>
                             </div>
                         </div>
@@ -271,29 +324,39 @@ const Messages = () => {
                                 const key = `${conv.id}-${conv.glazier_id || 'none'}`;
                                 const isSelected =
                                     selectedConv?.id === conv.id && selectedConv?.glazier_id === conv.glazier_id;
-                                const hasMsg = Boolean(conv.last_msg);
+                                const hasMsg = conv.has_messages ?? Boolean(conv.last_msg);
+                                const unread = isSelected ? 0 : Number(conv.unread_count) || 0;
 
                                 return (
                                     <button
                                         type="button"
                                         key={key}
                                         onClick={() => selectConversation(conv)}
-                                        className={`ms-conv ${isSelected ? 'active' : ''}`}
+                                        className={`ms-conv ${isSelected ? 'active' : ''} ${unread > 0 ? 'unread' : ''}`}
                                     >
-                                        <div className="ms-avatar">{getInitial(conv.lead?.customer_name)}</div>
+                                        <div className="ms-avatar">
+                                            {getInitial(conv.lead?.customer_name)}
+                                            {unread > 0 && <span className="ms-avatar-dot" />}
+                                        </div>
                                         <div className="flex-grow-1 overflow-hidden text-start">
                                             <div className="d-flex align-items-center justify-content-between gap-2">
                                                 <span className="ms-conv-name text-truncate">
                                                     {conv.lead?.customer_name || 'Customer'}
                                                 </span>
-                                                <span className="ms-conv-lead">{conv.lead?.lead_number}</span>
+                                                <span className={`ms-conv-time ${unread > 0 ? 'new' : ''}`}>
+                                                    {hasMsg ? listTime(conv.last_msg_at) : conv.lead?.lead_number}
+                                                </span>
                                             </div>
                                             <div className="d-flex align-items-center justify-content-between gap-2 mt-1">
                                                 <span className={`ms-conv-last text-truncate ${hasMsg ? '' : 'muted'}`}>
                                                     {hasMsg ? conv.last_msg : 'No messages yet'}
                                                 </span>
-                                                {conv.display_name && (
-                                                    <span className="ms-glazier-pill text-truncate">{conv.display_name}</span>
+                                                {unread > 0 ? (
+                                                    <span className="ms-unread-badge">{unread > 99 ? '99+' : unread}</span>
+                                                ) : (
+                                                    conv.display_name && (
+                                                        <span className="ms-glazier-pill text-truncate">{conv.display_name}</span>
+                                                    )
                                                 )}
                                             </div>
                                         </div>
@@ -549,6 +612,27 @@ const Messages = () => {
                     background: #fff; border: 1px solid #e5e9f0; color: ${BRAND_NAVY}; font-size: .62rem; font-weight: 700;
                 }
                 .ms-conv.active .ms-glazier-pill { border-color: rgba(43,58,103,.2); }
+
+                /* ===== Unread ===== */
+                .ms-avatar { position: relative; }
+                .ms-avatar-dot {
+                    position: absolute; top: -1px; right: -1px; width: 12px; height: 12px; border-radius: 50%;
+                    background: ${RED}; border: 2px solid #fff;
+                }
+                .ms-conv.unread { background: #f4f7fd; }
+                .ms-conv.unread .ms-conv-name { font-weight: 800; color: #1f2937; }
+                .ms-conv.unread .ms-conv-last { font-weight: 600; color: ${DARK_TEXT}; }
+                .ms-conv-time { font-size: .66rem; color: #94a3b8; flex-shrink: 0; white-space: nowrap; }
+                .ms-conv-time.new { color: ${RED}; font-weight: 700; }
+                .ms-unread-badge {
+                    flex-shrink: 0; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+                    background: ${RED}; color: #fff; font-size: .66rem; font-weight: 700;
+                    display: inline-flex; align-items: center; justify-content: center;
+                }
+                .ms-unread-total {
+                    margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #fdecec; color: ${RED};
+                    font-size: .64rem; font-weight: 700;
+                }
                 .ms-empty-small {
                     display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; padding: 40px 20px;
                 }
