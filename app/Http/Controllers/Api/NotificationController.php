@@ -20,6 +20,7 @@ class NotificationController extends Controller
                     'title' => $n->title,
                     'msg'   => $n->msg,
                     'type'  => $n->type,
+                    'lead_id' => $n->lead_id,
                     'read'  => !is_null($n->read_at),
                     'time'  => $n->created_at->diffForHumans(),
                     'raw_time' => $n->created_at

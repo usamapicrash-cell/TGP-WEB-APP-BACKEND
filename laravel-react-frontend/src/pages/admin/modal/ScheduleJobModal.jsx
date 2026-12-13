@@ -1,70 +1,72 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../../api/axios';
 import { notify } from '../../../utils/notifier';
+import ModalShell, { Field, Btn } from './ModalShell';
+
+const ICON_OPTIONS = [
+    { label: 'General Visit', value: 'bi-geo-alt' },
+    { label: 'Measurement', value: 'bi-rulers' },
+    { label: 'Installation', value: 'bi-tools' },
+    { label: 'Delivery', value: 'bi-truck' },
+    { label: 'Repair', value: 'bi-wrench' },
+    { label: 'Consultation', value: 'bi-chat-dots' }
+];
+
+const buildInitialForm = () => ({
+    lead_id: '',
+    title: '',
+    type: 'site_visit',
+    date: new Date().toISOString().split('T')[0],
+    time: '09:00',
+    end_time: '10:00',
+    status: 'scheduled',
+    description: '',
+    icon: 'bi-calendar-check'
+});
 
 const ScheduleJobModal = ({ show, onClose, onSuccess }) => {
     const [loading, setLoading] = useState(false);
-    const [leads, setLeads] = useState([]); // Leads fetch karne ke liye
-    const [formData, setFormData] = useState({
-        lead_id: '',
-        title: '',
-        type: 'site_visit',
-        date: new Date().toISOString().split('T')[0],
-        time: '09:00',
-        end_time: '10:00',
-        status: 'scheduled',
-        description: '',
-        icon: 'bi-calendar-check'
-    });
+    const [jobs, setJobs] = useState([]); // jobs the visit can be attached to
+    const [formData, setFormData] = useState(buildInitialForm);
 
-    const iconOptions = [
-        { label: 'General Visit', value: 'bi-geo-alt' },
-        { label: 'Measurement', value: 'bi-rulers' },
-        { label: 'Installation', value: 'bi-tools' },
-        { label: 'Delivery', value: 'bi-truck' },
-        { label: 'Repair', value: 'bi-wrench' },
-        { label: 'Consultation', value: 'bi-chat-dots' }
-    ];
-
-    // Leads load karna jab modal khule
+    // Load the jobs when the modal opens
     useEffect(() => {
         if (show) {
-            const fetchLeads = async () => {
+            const fetchJobs = async () => {
                 try {
-                    const response = await api.get('/jobs'); // Aapka leads ka endpoint
-                    // Laravel pagination response handle karne ke liye (agar pagination hai)
-                    const leadsData = response.data.data || response.data; 
-                    setLeads(leadsData);
+                    const response = await api.get('/jobs');
+                    // Works with and without Laravel pagination
+                    const jobsData = response.data.data || response.data;
+                    setJobs(jobsData);
                 } catch (error) {
-                    console.error("Error fetching leads:", error);
+                    console.error('Error fetching jobs:', error);
                 }
             };
-            fetchLeads();
+            fetchJobs();
         }
     }, [show]);
 
-    if (!show) return null;
-
     const handleChange = (e) => {
-        setFormData({ ...formData, [e.target.name]: e.target.value });
+        const { name, value } = e.target;
+        setFormData((prev) => ({ ...prev, [name]: value }));
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         if (!formData.lead_id) {
-            notify.error("Please select a job first.");
+            notify.error('Please select a job first.');
             return;
         }
 
         setLoading(true);
         try {
-            // Post to your endpoint (leadId as part of URL according to your backend)
+            // The lead id is part of the URL
             const response = await api.post(`/appointments/lead/${formData.lead_id}`, formData);
-            notify.success("Site visit scheduled successfully!");
+            notify.success('Site visit scheduled successfully!');
             if (onSuccess) onSuccess(response.data);
             onClose();
         } catch (error) {
-            const errorMsg = error.response?.data?.message || "Failed to schedule visit.";
+            const errorMsg = error.response?.data?.message || 'Failed to schedule visit.';
             notify.error(errorMsg);
         } finally {
             setLoading(false);
@@ -72,168 +74,80 @@ const ScheduleJobModal = ({ show, onClose, onSuccess }) => {
     };
 
     return (
-        <div className="modal show d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050 }}>
-            <div className="modal-dialog modal-dialog-centered">
-                <div className="modal-content border-0 p-2" style={{ borderRadius: '12px', boxShadow: '0 10px 30px rgba(0,0,0,0.1)' }}>
-                    
-                    {/* Modal Header */}
-                    <div className="modal-header border-0 pb-0">
-                        <div>
-                            <h6 className="fw-bold mb-0" style={{ color: '#1a1a1a' }}>Schedule New Job</h6>
-                            <small className="text-muted">Assign a site visit to an existing job.</small>
-                        </div>
-                        <button type="button" className="btn-close small shadow-none" onClick={onClose}></button>
-                    </div>
+        <ModalShell
+            show={show}
+            onClose={onClose}
+            busy={loading}
+            size="md"
+            icon="bi-calendar-plus"
+            title="Schedule new job"
+            subtitle="Assign a site visit to an existing job"
+            onSubmit={handleSubmit}
+            footer={
+                <>
+                    <Btn variant="ghost" onClick={onClose} disabled={loading}>Cancel</Btn>
+                    <Btn type="submit" loading={loading}>{loading ? 'Processing...' : 'Confirm'}</Btn>
+                </>
+            }
+        >
+            <Field label="Which job?" required htmlFor="sj-job">
+                <select id="sj-job" name="lead_id" required className="tgp-input" value={formData.lead_id} onChange={handleChange}>
+                    <option value="">Select a job</option>
+                    {jobs.filter((job) => job.lead).map((job) => (
+                        <option key={job.lead.id} value={job.lead.id}>
+                            #{job.job_number} - {job.lead.client_name}
+                        </option>
+                    ))}
+                </select>
+            </Field>
 
-                    <div className="modal-body">
-                        <form onSubmit={handleSubmit}>
-                            
-                            {/* Which Lead? (Lead Selection) */}
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold text-secondary">Which Job? *</label>
-                                <select 
-                                    name="lead_id" 
-                                    required 
-                                    className="form-select form-select-sm bg-light border-0 py-2 shadow-none" 
-                                    style={{ borderRadius: '8px' }}
-                                    value={formData.lead_id}
-                                    onChange={handleChange}
-                                >
-                                    <option value="">Select a job</option>
-                                    {leads.map(lead => (
-                                        <option key={lead.lead.id} value={lead.lead.id}>
-                                            #{lead.job_number} - {lead.lead.client_name}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
+            <Field label="Job title" required htmlFor="sj-title">
+                <input
+                    id="sj-title" type="text" name="title" required className="tgp-input"
+                    placeholder="e.g. Window replacement"
+                    value={formData.title} onChange={handleChange}
+                />
+            </Field>
 
-                            {/* Job Title */}
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold text-secondary">Job Title *</label>
-                                <input 
-                                    type="text" 
-                                    name="title"
-                                    required
-                                    className="form-control form-control-sm bg-light border-0 py-2 shadow-none" 
-                                    placeholder="E.G Window Replacement" 
-                                    style={{ borderRadius: '8px' }}
-                                    value={formData.title}
-                                    onChange={handleChange}
-                                />
-                            </div>
-
-                            {/* Visit Type Icon */}
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold text-secondary">Visit Type</label>
-                                <select 
-                                    name="icon" 
-                                    className="form-select form-select-sm bg-light border-0 py-2 shadow-none" 
-                                    style={{ borderRadius: '8px' }}
-                                    value={formData.icon}
-                                    onChange={handleChange}
-                                >
-                                    {iconOptions.map((opt, idx) => (
-                                        <option key={idx} value={opt.value}>{opt.label}</option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            {/* Date & Time Row */}
-                            <div className="row g-3 mb-3">
-                                <div className="col-12">
-                                    <label className="form-label small fw-bold text-secondary">Date *</label>
-                                    <input 
-                                        type="date" 
-                                        name="date"
-                                        required
-                                        className="form-control form-control-sm bg-light border-0 py-2 shadow-none" 
-                                        style={{ borderRadius: '8px' }}
-                                        value={formData.date}
-                                        onChange={handleChange}
-                                    />
-                                </div>
-                                <div className="col-6">
-                                    <label className="form-label small fw-bold text-secondary">Start Time *</label>
-                                    <input 
-                                        type="time" 
-                                        name="time"
-                                        required
-                                        className="form-control form-control-sm bg-light border-0 py-2 shadow-none" 
-                                        style={{ borderRadius: '8px' }}
-                                        value={formData.time}
-                                        onChange={handleChange}
-                                    />
-                                </div>
-                                <div className="col-6">
-                                    <label className="form-label small fw-bold text-secondary">End Time</label>
-                                    <input 
-                                        type="time" 
-                                        name="end_time"
-                                        className="form-control form-control-sm bg-light border-0 py-2 shadow-none" 
-                                        style={{ borderRadius: '8px' }}
-                                        value={formData.end_time}
-                                        onChange={handleChange}
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Status */}
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold text-secondary">Status</label>
-                                <select 
-                                    name="status" 
-                                    className="form-select form-select-sm bg-light border-0 py-2 shadow-none" 
-                                    style={{ borderRadius: '8px' }}
-                                    value={formData.status}
-                                    onChange={handleChange}
-                                >
-                                    <option value="scheduled">Scheduled</option>
-                                    <option value="pending">Pending</option>
-                                    <option value="completed">Completed</option>
-                                    <option value="cancelled">Cancelled</option>
-                                </select>
-                            </div>
-
-                            {/* Description */}
-                            <div className="mb-4">
-                                <label className="form-label small fw-bold text-secondary">Notes</label>
-                                <textarea 
-                                    name="description" 
-                                    className="form-control form-control-sm bg-light border-0 shadow-none" 
-                                    rows="2" 
-                                    placeholder="Any specific instructions..."
-                                    style={{ borderRadius: '8px' }}
-                                    value={formData.description}
-                                    onChange={handleChange}
-                                ></textarea>
-                            </div>
-
-                            {/* Action Buttons */}
-                            <div className="d-flex gap-2 pt-2">
-                                <button 
-                                    type="button" 
-                                    className="btn btn-light flex-fill fw-bold border py-2 text-uppercase" 
-                                    onClick={onClose}
-                                    style={{ fontSize: '12px', borderRadius: '8px' }}
-                                    disabled={loading}
-                                >
-                                    Cancel
-                                </button>
-                                <button 
-                                    type="submit" 
-                                    className="btn btn-primary flex-fill fw-bold py-2 border-0 text-uppercase" 
-                                    style={{ backgroundColor: '#2b3a67', fontSize: '12px', borderRadius: '8px' }}
-                                    disabled={loading}
-                                >
-                                    {loading ? 'Processing...' : 'Confirm'}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
+            <div className="tgp-grid">
+                <Field label="Visit type" htmlFor="sj-icon">
+                    <select id="sj-icon" name="icon" className="tgp-input" value={formData.icon} onChange={handleChange}>
+                        {ICON_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                    </select>
+                </Field>
+                <Field label="Status" htmlFor="sj-status">
+                    <select id="sj-status" name="status" className="tgp-input" value={formData.status} onChange={handleChange}>
+                        <option value="scheduled">Scheduled</option>
+                        <option value="pending">Pending</option>
+                        <option value="completed">Completed</option>
+                        <option value="cancelled">Cancelled</option>
+                    </select>
+                </Field>
             </div>
-        </div>
+
+            <Field label="Date" required htmlFor="sj-date">
+                <input id="sj-date" type="date" name="date" required className="tgp-input" value={formData.date} onChange={handleChange} />
+            </Field>
+
+            <div className="tgp-grid keep">
+                <Field label="Start time" required htmlFor="sj-start">
+                    <input id="sj-start" type="time" name="time" required className="tgp-input" value={formData.time} onChange={handleChange} />
+                </Field>
+                <Field label="End time" htmlFor="sj-end">
+                    <input id="sj-end" type="time" name="end_time" className="tgp-input" value={formData.end_time} onChange={handleChange} />
+                </Field>
+            </div>
+
+            <Field label="Notes" htmlFor="sj-notes">
+                <textarea
+                    id="sj-notes" name="description" className="tgp-input" rows="2"
+                    placeholder="Any specific instructions..."
+                    value={formData.description} onChange={handleChange}
+                />
+            </Field>
+        </ModalShell>
     );
 };
 

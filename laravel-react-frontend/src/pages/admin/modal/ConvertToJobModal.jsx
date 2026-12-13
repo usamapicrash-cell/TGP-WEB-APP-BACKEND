@@ -1,14 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Modal, Button, Form } from 'react-bootstrap';
 import api from '../../../api/axios';
 import { notify } from '../../../utils/notifier';
+import ModalShell, { Field, Btn } from './ModalShell';
 
 const DEFAULT_JOB_DAYS = 7;
 
-/* ---------- date helpers (hamesha LOCAL date, UTC shift se bachne ke liye) ---------- */
+/* ---------- date helpers (always LOCAL dates, to avoid UTC shifts) ---------- */
 const pad = (n) => String(n).padStart(2, '0');
 
-// Date -> "YYYY-MM-DD" (input[type=date] ka format)
+// Date -> "YYYY-MM-DD" (the input[type=date] format)
 const toInputDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 const addDays = (d, days) => {
@@ -17,7 +17,7 @@ const addDays = (d, days) => {
     return next;
 };
 
-// Lead ki date: lead.date, warna created_at, warna aaj
+// The lead's date: lead.date, otherwise created_at, otherwise today
 const getLeadDate = (lead) => {
     const raw = lead?.date || lead?.created_at;
     if (raw) {
@@ -46,9 +46,9 @@ const buildDefaults = (lead) => {
 const ConvertToJobModal = ({ show, onClose, lead, onSuccess }) => {
     const [loading, setLoading] = useState(false);
     const [formData, setFormData] = useState(() => buildDefaults(lead));
-    const endDateEditedRef = useRef(false); // user ne end date khud badli to auto-update band
+    const endDateEditedRef = useRef(false); // once the user edits the end date, stop auto-updating it
 
-    // Modal har baar khulne par defaults dobara set karo (lead ki date + 7 din)
+    // Every time the modal opens, reset to the defaults (lead date + 7 days)
     useEffect(() => {
         if (show) {
             endDateEditedRef.current = false;
@@ -61,12 +61,12 @@ const ConvertToJobModal = ({ show, onClose, lead, onSuccess }) => {
         setFormData((prev) => {
             const next = { ...prev, start_date: value };
 
-            // End date user ne khud nahi badli to start + 7 din rakho
+            // End date not edited by the user: keep it at start + 7 days
             if (!endDateEditedRef.current && value) {
                 const [y, m, d] = value.split('-').map(Number);
                 next.end_date = toInputDate(addDays(new Date(y, m - 1, d), DEFAULT_JOB_DAYS));
             }
-            // End date start se pehle nahi ho sakti
+            // The end date can never be before the start date
             else if (value && prev.end_date && prev.end_date < value) {
                 next.end_date = value;
             }
@@ -83,7 +83,7 @@ const ConvertToJobModal = ({ show, onClose, lead, onSuccess }) => {
         e.preventDefault();
 
         if (formData.end_date && formData.start_date && formData.end_date < formData.start_date) {
-            notify.error("End date cannot be before the start date.");
+            notify.error('End date cannot be before the start date.');
             return;
         }
 
@@ -94,13 +94,12 @@ const ConvertToJobModal = ({ show, onClose, lead, onSuccess }) => {
                 onSuccess(res.data);
             }
 
-            onClose(); // Modal band karein
-
+            onClose();
         } catch (err) {
             if (err.response?.status === 409) {
-                notify.error("This lead has already been converted to a job!");
+                notify.error('This lead has already been converted to a job!');
             } else {
-                const errorMsg = err.response?.data?.message || "Failed to convert lead to job";
+                const errorMsg = err.response?.data?.message || 'Failed to convert lead to job';
                 notify.error(errorMsg);
             }
         } finally {
@@ -109,84 +108,56 @@ const ConvertToJobModal = ({ show, onClose, lead, onSuccess }) => {
     };
 
     return (
-        <Modal show={show} onHide={onClose} centered size="md" className="border-0">
-            <Modal.Header closeButton className="border-0 pb-0">
-                <Modal.Title className="fw-bold fs-5">Convert Lead to Job</Modal.Title>
-            </Modal.Header>
+        <ModalShell
+            show={show}
+            onClose={onClose}
+            busy={loading}
+            size="md"
+            icon="bi-briefcase"
+            title="Convert lead to job"
+            subtitle={lead?.client_name ? `A new work order will be created for ${lead.client_name}` : 'A new work order will be created'}
+            onSubmit={handleSubmit}
+            footer={
+                <>
+                    <Btn variant="ghost" onClick={onClose} disabled={loading}>Cancel</Btn>
+                    <Btn type="submit" loading={loading}>{loading ? 'Converting...' : 'Create job'}</Btn>
+                </>
+            }
+        >
+            <Field label="Job title" required htmlFor="cj-title">
+                <input
+                    id="cj-title" type="text" required className="tgp-input"
+                    value={formData.title || ''}
+                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                />
+            </Field>
 
-            <Form onSubmit={handleSubmit}>
-                <Modal.Body className="py-4">
-                    <p className="text-muted small mb-4">This action will create a new Work Order for <strong>{lead?.client_name}</strong>.</p>
+            <Field label="Description" htmlFor="cj-desc">
+                <textarea
+                    id="cj-desc" rows={3} className="tgp-input"
+                    value={formData.description || ''}
+                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                />
+            </Field>
 
-                    <Form.Group className="mb-3">
-                        <Form.Label className="small fw-bold text-muted text-uppercase">Job Title</Form.Label>
-                        <Form.Control
-                            type="text"
-                            required
-                            className="shadow-none border-light-subtle py-2"
-                            style={{ borderRadius: '8px' }}
-                            value={formData.title}
-                            onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                        />
-                    </Form.Group>
-
-                    <Form.Group className="mb-3">
-                        <Form.Label className="small fw-bold text-muted text-uppercase">Description</Form.Label>
-                        <Form.Control
-                            as="textarea"
-                            rows={3}
-                            className="shadow-none border-light-subtle"
-                            style={{ borderRadius: '8px' }}
-                            value={formData.description}
-                            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                        />
-                    </Form.Group>
-
-                    <div className="row">
-                        <div className="col-md-6">
-                            <Form.Group className="mb-3">
-                                <Form.Label className="small fw-bold text-muted text-uppercase">Start Date</Form.Label>
-                                <Form.Control
-                                    type="date"
-                                    required
-                                    className="shadow-none border-light-subtle"
-                                    style={{ borderRadius: '8px' }}
-                                    value={formData.start_date}
-                                    onChange={(e) => handleStartDateChange(e.target.value)}
-                                />
-                            </Form.Group>
-                        </div>
-                        <div className="col-md-6">
-                            <Form.Group className="mb-3">
-                                <Form.Label className="small fw-bold text-muted text-uppercase">End Date (Expected)</Form.Label>
-                                <Form.Control
-                                    type="date"
-                                    className="shadow-none border-light-subtle"
-                                    style={{ borderRadius: '8px' }}
-                                    min={formData.start_date || undefined}
-                                    value={formData.end_date}
-                                    onChange={(e) => handleEndDateChange(e.target.value)}
-                                />
-                            </Form.Group>
-                        </div>
-                    </div>
-                </Modal.Body>
-
-                <Modal.Footer className="border-0 pt-0 pb-4 justify-content-center">
-                    <Button variant="light" onClick={onClose} className="px-4 fw-bold text-muted shadow-none border-0 mr-2" style={{ borderRadius: '8px' }}>
-                        Cancel
-                    </Button>
-                    <Button
-                        type="submit"
-                        disabled={loading}
-                        className="px-5 fw-bold shadow-none border-0"
-                        style={{ backgroundColor: '#2b3a67', borderRadius: '8px' }}
-                    >
-                        {loading ? 'Converting...' : 'Create Job'}
-                    </Button>
-                </Modal.Footer>
-            </Form>
-        </Modal>
+            <div className="tgp-grid">
+                <Field label="Start date" required htmlFor="cj-start">
+                    <input
+                        id="cj-start" type="date" required className="tgp-input"
+                        value={formData.start_date}
+                        onChange={(e) => handleStartDateChange(e.target.value)}
+                    />
+                </Field>
+                <Field label="End date (expected)" htmlFor="cj-end">
+                    <input
+                        id="cj-end" type="date" className="tgp-input"
+                        min={formData.start_date || undefined}
+                        value={formData.end_date}
+                        onChange={(e) => handleEndDateChange(e.target.value)}
+                    />
+                </Field>
+            </div>
+        </ModalShell>
     );
 };
 

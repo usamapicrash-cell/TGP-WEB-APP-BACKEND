@@ -1,46 +1,48 @@
-import React, { useState, useEffect } from 'react'; // useEffect add kiya
+import React, { useState, useEffect } from 'react';
 import api from '../../../api/axios';
 import { notify } from '../../../utils/notifier';
 import { toast } from 'react-hot-toast';
+import ModalShell, { Field, Btn } from './ModalShell';
+
+const todayInput = () => new Date().toISOString().split('T')[0];
 
 const ManualPaymentModal = ({ isOpen, onClose, leadId, onPaymentSuccess }) => {
     const [saving, setSaving] = useState(false);
     const [formData, setFormData] = useState({
-        lead_id: '', 
+        lead_id: '',
         amount: '',
         payment_method: 'Bank Transfer',
-        payment_date: new Date().toISOString().split('T')[0],
+        payment_date: todayInput(),
         transaction_id: '',
         receipt: null,
         internal_notes: ''
     });
 
-    // Jab modal khule ya leadId change ho, tab state update karein
+    // Keep the lead id in sync when the modal opens or the lead changes
     useEffect(() => {
         if (isOpen && leadId) {
-            setFormData(prev => ({ ...prev, lead_id: leadId }));
+            setFormData((prev) => ({ ...prev, lead_id: leadId }));
         }
     }, [isOpen, leadId]);
 
-    if (!isOpen) return null;
+    const setField = (key) => (e) => setFormData((prev) => ({ ...prev, [key]: e.target.value }));
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        
-        // Final check for Lead ID
+
         if (!formData.lead_id) {
-            return notify.error("Lead ID is missing. Please refresh.");
+            return notify.error('Lead ID is missing. Please refresh.');
         }
 
         if (!formData.amount || formData.amount <= 0) {
-            return notify.error("Please enter a valid amount");
+            return notify.error('Please enter a valid amount');
         }
 
-        const toastId = toast.loading("Processing Manual Payment & Invoice...");
+        const toastId = toast.loading('Processing manual payment & invoice...');
         setSaving(true);
 
         const data = new FormData();
-        Object.keys(formData).forEach(key => {
+        Object.keys(formData).forEach((key) => {
             if (formData[key] !== null && formData[key] !== '') {
                 data.append(key, formData[key]);
             }
@@ -50,97 +52,75 @@ const ManualPaymentModal = ({ isOpen, onClose, leadId, onPaymentSuccess }) => {
             await api.post('/payments/manual', data, {
                 headers: { 'Content-Type': 'multipart/form-data' }
             });
-            toast.success("Invoice Created & Payment Recorded!", { id: toastId });
+            toast.success('Invoice created & payment recorded!', { id: toastId });
             onPaymentSuccess();
             onClose();
         } catch (err) {
-            // Agar validation error aaye toh details check karein
-            console.error("Payment Error:", err.response?.data);
-            toast.error(err.response?.data?.message || "Failed to process payment", { id: toastId });
+            console.error('Payment Error:', err.response?.data);
+            toast.error(err.response?.data?.message || 'Failed to process payment', { id: toastId });
         } finally {
             setSaving(false);
         }
     };
 
     return (
-        <div className="modal d-block" style={{ backgroundColor: 'rgba(0,0,0,0.6)', zIndex: 1050 }}>
-            <div className="modal-dialog modal-dialog-centered">
-                <div className="modal-content border-0 shadow-lg" style={{ borderRadius: '15px' }}>
-                    <div className="modal-header border-0 pb-0">
-                        <h6 className="fw-bold text-primary mb-0 text-uppercase">Record Manual Payment</h6>
-                        <button type="button" className="btn-close shadow-none" onClick={onClose}></button>
+        <ModalShell
+            show={isOpen}
+            onClose={onClose}
+            busy={saving}
+            size="md"
+            icon="bi-cash-coin"
+            title="Record manual payment"
+            subtitle="Cash, cheque or bank transfer. An invoice is created automatically."
+            onSubmit={handleSubmit}
+            footer={
+                <>
+                    <Btn variant="ghost" onClick={onClose} disabled={saving}>Cancel</Btn>
+                    <Btn type="submit" loading={saving} icon="bi-receipt">
+                        {saving ? 'Processing...' : 'Record & generate invoice'}
+                    </Btn>
+                </>
+            }
+        >
+            <div className="tgp-grid keep">
+                <Field label="Amount" required htmlFor="mp-amount">
+                    <div className="tgp-money">
+                        <b>$</b>
+                        <input
+                            id="mp-amount" type="number" step="0.01" className="tgp-input" required
+                            placeholder="0.00"
+                            value={formData.amount} onChange={setField('amount')}
+                        />
                     </div>
-                    
-                    <form onSubmit={handleSubmit} className="modal-body p-4">
-                        {/* Debugging (Optional): <small>Lead ID: {formData.lead_id}</small> */}
-                        
-                        <div className="row g-3 mb-3">
-                            <div className="col-md-6">
-                                <label className="text-muted small fw-bold mb-1">AMOUNT ($) *</label>
-                                <input 
-                                    type="number" 
-                                    step="0.01" 
-                                    className="form-control form-control-sm border-0 bg-light" 
-                                    required
-                                    placeholder="0.00" 
-                                    value={formData.amount}
-                                    onChange={e => setFormData({...formData, amount: e.target.value})} 
-                                />
-                            </div>
-                            <div className="col-md-6">
-                                <label className="text-muted small fw-bold mb-1">PAYMENT DATE</label>
-                                <input 
-                                    type="date" 
-                                    className="form-control form-control-sm border-0 bg-light" 
-                                    value={formData.payment_date}
-                                    onChange={e => setFormData({...formData, payment_date: e.target.value})} 
-                                />
-                            </div>
-                        </div>
-
-                        <div className="mb-3">
-                            <label className="text-muted small fw-bold mb-1">PAYMENT METHOD</label>
-                            <select 
-                                className="form-control border-0 bg-light" 
-                                value={formData.payment_method}
-                                onChange={e => setFormData({...formData, payment_method: e.target.value})}
-                            >
-                                <option value="Bank Transfer">Bank Transfer</option>
-                                <option value="Cash">Cash</option>
-                                <option value="Cheque">Cheque</option>
-                            </select>
-                        </div>
-
-                        <div className="mb-3">
-                            <label className="text-muted small fw-bold mb-1">REF / TRANSACTION ID</label>
-                            <input 
-                                type="text" 
-                                className="form-control form-control-sm border-0 bg-light" 
-                                placeholder="e.g. Bank Ref #"
-                                value={formData.transaction_id}
-                                onChange={e => setFormData({...formData, transaction_id: e.target.value})} 
-                            />
-                        </div>
-
-                        <div className="mb-3">
-                            <label className="text-muted small fw-bold mb-1">ATTACH SLIP (OPTIONAL)</label>
-                            <input 
-                                type="file" 
-                                className="form-control form-control-sm border-0 bg-light" 
-                                accept="image/*"
-                                onChange={e => setFormData({...formData, receipt: e.target.files[0]})} 
-                            />
-                        </div>
-
-                        <div className="mt-4">
-                            <button type="submit" disabled={saving} className="btn btn-primary w-100 py-2 fw-bold shadow-sm" style={{ borderRadius: '8px' }}>
-                                {saving ? 'PROCESSING...' : 'RECORD & GENERATE INVOICE'}
-                            </button>
-                        </div>
-                    </form>
-                </div>
+                </Field>
+                <Field label="Payment date" htmlFor="mp-date">
+                    <input id="mp-date" type="date" className="tgp-input" value={formData.payment_date} onChange={setField('payment_date')} />
+                </Field>
             </div>
-        </div>
+
+            <Field label="Payment method" htmlFor="mp-method">
+                <select id="mp-method" className="tgp-input" value={formData.payment_method} onChange={setField('payment_method')}>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Cheque">Cheque</option>
+                </select>
+            </Field>
+
+            <Field label="Reference / transaction ID" htmlFor="mp-ref">
+                <input
+                    id="mp-ref" type="text" className="tgp-input"
+                    placeholder="e.g. Bank ref #"
+                    value={formData.transaction_id} onChange={setField('transaction_id')}
+                />
+            </Field>
+
+            <Field label="Attach slip (optional)" htmlFor="mp-file" hint="Image of the receipt or cheque">
+                <input
+                    id="mp-file" type="file" accept="image/*" className="tgp-input"
+                    onChange={(e) => setFormData((prev) => ({ ...prev, receipt: e.target.files[0] }))}
+                />
+            </Field>
+        </ModalShell>
     );
 };
 

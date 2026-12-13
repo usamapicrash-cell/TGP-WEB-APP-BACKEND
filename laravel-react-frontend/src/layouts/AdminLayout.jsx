@@ -151,8 +151,10 @@ const AdminLayout = () => {
             }
         }
 
-        if (n.type === 'lead' || n.type === 'web_lead') navigate('/admin/leads');
-        if (n.type === 'appointment') navigate('/admin/appointments');
+        // Types can be: lead, web_lead, appointment, appointment_status, etc. Match loosely, fall back to the title.
+        const kind = `${n.type || ''} ${n.title || ''}`.toLowerCase();
+        if (kind.includes('appointment')) navigate('/admin/appointments');
+        else if (kind.includes('lead')) navigate(n.lead_id ? `/admin/leads/${n.lead_id}` : '/admin/leads');
         setShowNotifications(false);
     };
 

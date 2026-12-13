@@ -377,6 +377,7 @@ class LeadController extends Controller
                     'title'        => 'New Lead Alert',
                     'msg'          => "You have received a new lead from {$request->client_name} for " . ($request->service ?? 'General Enquiry'),
                     'type'         => 'web_lead',
+                    'lead_id'      => $lead->id,   // Click par seedha is lead par jane ke liye
                     'user_id'      => $assignedTo, // Kis ko dikhegi
                     'from_user_id' => 0,           // 0 = System / Website
                     'read_at'      => null,        // Default unread

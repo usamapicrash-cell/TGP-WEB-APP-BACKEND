@@ -13,6 +13,7 @@ class UserNotification extends Model
         'title',
         'msg',
         'type',
+        'lead_id',
         'user_id',
         'from_user_id',
         'read_at',

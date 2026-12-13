@@ -1,34 +1,35 @@
 import React, { useState, useEffect, useRef } from 'react';
 import api from '../../../api/axios';
 import { alert, notify } from '../../../utils/notifier';
+import ModalShell, { Field, Section, Btn } from './ModalShell';
+
+const GOOGLE_API_KEY = 'AIzaSyDipA9Tq4jdrydAMqhkOCEzeqDCZR3Q5co';
+const LEAD_SOURCES = ['Website', 'Call', 'Email', 'Manual'];
+
+const INITIAL_FORM = {
+    client_name: '',
+    company: '',
+    phone: '',
+    email: '',
+    address: '',
+    job_address: '',
+    source: 'Website',
+    type: '', // lead_type_id
+    value: '',
+    status: 'lead'
+};
 
 const CreateLeadModal = ({ show, onClose, onLeadCreated }) => {
     const [loading, setLoading] = useState(false);
     const [leadTypes, setLeadTypes] = useState([]);
     const [sameAddress, setSameAddress] = useState(false);
-    
+    const [formData, setFormData] = useState(INITIAL_FORM);
+
     // Refs for Google Autocomplete
     const addressInputRef = useRef(null);
     const jobAddressInputRef = useRef(null);
-    const GOOGLE_API_KEY = "AIzaSyDipA9Tq4jdrydAMqhkOCEzeqDCZR3Q5co";
 
-    // Initial State
-    const initialFormState = {
-        client_name: '',
-        company: '',
-        phone: '',
-        email: '',
-        address: '',
-        job_address: '',
-        source: 'Website',
-        type: '', // lead_type_id
-        value: '', 
-        status: 'lead'
-    };
-
-    const [formData, setFormData] = useState(initialFormState);
-
-    // Google Maps Autocomplete Logic
+    // Google Maps Autocomplete
     useEffect(() => {
         if (!show) return;
 
@@ -45,15 +46,15 @@ const CreateLeadModal = ({ show, onClose, onLeadCreated }) => {
         };
 
         const initAutocomplete = () => {
-            if (!addressInputRef.current) return;
+            if (!addressInputRef.current || !jobAddressInputRef.current) return;
 
             const options = { types: ['address'] };
-            
+
             const autocompleteAddr = new window.google.maps.places.Autocomplete(addressInputRef.current, options);
             autocompleteAddr.addListener('place_changed', () => {
                 const place = autocompleteAddr.getPlace();
                 const value = place.formatted_address || place.name;
-                setFormData(prev => {
+                setFormData((prev) => {
                     const newState = { ...prev, address: value };
                     if (sameAddress) newState.job_address = value;
                     return newState;
@@ -64,7 +65,7 @@ const CreateLeadModal = ({ show, onClose, onLeadCreated }) => {
             autocompleteJob.addListener('place_changed', () => {
                 const place = autocompleteJob.getPlace();
                 const value = place.formatted_address || place.name;
-                setFormData(prev => ({ ...prev, job_address: value }));
+                setFormData((prev) => ({ ...prev, job_address: value }));
             });
         };
 
@@ -73,22 +74,22 @@ const CreateLeadModal = ({ show, onClose, onLeadCreated }) => {
 
     useEffect(() => {
         if (show) {
-            api.get('/lead-types').then(res => {
+            api.get('/lead-types').then((res) => {
                 const types = res.data;
                 setLeadTypes(types);
                 if (types.length > 0 && !formData.type) {
-                    setFormData(prev => ({ ...prev, type: types[0].id }));
+                    setFormData((prev) => ({ ...prev, type: types[0].id }));
                 }
-            }).catch(err => {
-                console.error("Error fetching types", err);
-                notify.error("Could not load lead types.");
+            }).catch((err) => {
+                console.error('Error fetching types', err);
+                notify.error('Could not load lead types.');
             });
         }
     }, [show]);
 
     const handleChange = (e) => {
         const { name, value } = e.target;
-        setFormData(prev => {
+        setFormData((prev) => {
             const newState = { ...prev, [name]: value };
             if (sameAddress && name === 'address') newState.job_address = value;
             return newState;
@@ -98,7 +99,7 @@ const CreateLeadModal = ({ show, onClose, onLeadCreated }) => {
     const handleSameAddressToggle = (e) => {
         const checked = e.target.checked;
         setSameAddress(checked);
-        if (checked) setFormData(prev => ({ ...prev, job_address: prev.address }));
+        if (checked) setFormData((prev) => ({ ...prev, job_address: prev.address }));
     };
 
     const handleSubmit = async (e) => {
@@ -113,7 +114,7 @@ const CreateLeadModal = ({ show, onClose, onLeadCreated }) => {
             address: formData.address || null,
             job_address: formData.job_address || null,
             source: formData.source,
-            type: formData.type || null, 
+            type: formData.type || null,
             value: formData.value === '' ? null : formData.value,
             status: 'lead'
         };
@@ -121,133 +122,110 @@ const CreateLeadModal = ({ show, onClose, onLeadCreated }) => {
         try {
             await api.post('/leads', submissionData);
             notify.success('Lead created successfully! 🎉');
-            setFormData(initialFormState);
+            setFormData(INITIAL_FORM);
             setSameAddress(false);
-            onLeadCreated(); 
+            onLeadCreated();
             onClose();
         } catch (err) {
-            console.error("Submission Error:", err.response?.data);
+            console.error('Submission Error:', err.response?.data);
             const serverMessage = err.response?.data?.message;
-            const validationErrors = err.response?.data?.errors 
-                ? Object.values(err.response.data.errors).flat().join('\n') 
+            const validationErrors = err.response?.data?.errors
+                ? Object.values(err.response.data.errors).flat().join('\n')
                 : '';
 
             alert.error(
-                "Submission Failed", 
-                validationErrors || serverMessage || "Could not save the lead."
+                'Submission Failed',
+                validationErrors || serverMessage || 'Could not save the lead.'
             );
         } finally {
             setLoading(false);
         }
     };
 
-    if (!show) return null;
-
     return (
-        <div className="modal show d-block" style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050 }}>
-            <style>{`
-                .pac-container { z-index: 10000 !important; }
-            `}</style>
-            <div className="modal-dialog modal-lg modal-dialog-centered">
-                <form onSubmit={handleSubmit} className="modal-content border-0 shadow-lg" style={{ borderRadius: '15px', overflow: 'hidden' }}>
-                    
-                    <div className="modal-header bg-white border-bottom p-4">
-                        <div>
-                            <h5 className="modal-title fw-bold">Create New Lead</h5>
-                            <p className="text-muted small mb-0">Capture details before converting to a job</p>
-                        </div>
-                        <button type="button" className="btn-close shadow-none" onClick={onClose}></button>
+        <ModalShell
+            show={show}
+            onClose={onClose}
+            busy={loading}
+            size="lg"
+            icon="bi-person-plus"
+            title="Create new lead"
+            subtitle="Capture the details before converting to a job"
+            onSubmit={handleSubmit}
+            footer={
+                <>
+                    <Btn variant="ghost" onClick={onClose} disabled={loading}>Cancel</Btn>
+                    <Btn type="submit" loading={loading}>{loading ? 'Saving...' : 'Save lead'}</Btn>
+                </>
+            }
+        >
+            <Section>Basic information</Section>
+            <div className="tgp-grid">
+                <Field label="Full name" required htmlFor="cl-name">
+                    <input id="cl-name" required name="client_name" value={formData.client_name} onChange={handleChange} type="text" className="tgp-input" placeholder="e.g. John Doe" />
+                </Field>
+                <Field label="Company (optional)" htmlFor="cl-company">
+                    <input id="cl-company" name="company" value={formData.company} onChange={handleChange} type="text" className="tgp-input" placeholder="Company name" />
+                </Field>
+                <Field label="Phone number" required htmlFor="cl-phone">
+                    <input id="cl-phone" required name="phone" value={formData.phone} onChange={handleChange} type="text" className="tgp-input" placeholder="e.g. +1 (555) 000-0000" />
+                </Field>
+                <Field label="Email address" htmlFor="cl-email">
+                    <input id="cl-email" name="email" value={formData.email} onChange={handleChange} type="email" className="tgp-input" placeholder="doe@example.com" />
+                </Field>
+                <Field label="Estimated quote value" htmlFor="cl-value" className="tgp-full">
+                    <div className="tgp-money">
+                        <b>$</b>
+                        <input id="cl-value" name="value" value={formData.value} onChange={handleChange} type="number" className="tgp-input" placeholder="Leave empty if unknown" />
                     </div>
-
-                    <div className="modal-body p-4" style={{ maxHeight: '70vh', overflowY: 'auto' }}>
-                        
-                        <h6 className="fw-bold mb-3" style={{ fontSize: '0.75rem', letterSpacing: '1px', color: '#34497e' }}>BASIC INFORMATION</h6>
-                        <div className="row g-3 mb-4">
-                            <div className="col-md-6">
-                                <label className="form-label small fw-bold">Full Name *</label>
-                                <input required name="client_name" value={formData.client_name} onChange={handleChange} type="text" className="form-control bg-light border-0 py-2 shadow-none" placeholder="e.g John Doe" style={{ fontSize: '0.85rem' }} />
-                            </div>
-                            <div className="col-md-6">
-                                <label className="form-label small fw-bold">Company (Optional)</label>
-                                <input name="company" value={formData.company} onChange={handleChange} type="text" className="form-control bg-light border-0 py-2 shadow-none" placeholder="Company Name" style={{ fontSize: '0.85rem' }} />
-                            </div>
-                            <div className="col-md-6">
-                                <label className="form-label small fw-bold">Phone Number *</label>
-                                <input required name="phone" value={formData.phone} onChange={handleChange} type="text" className="form-control bg-light border-0 py-2 shadow-none" placeholder="e.g. +1 (555) 000-0000" style={{ fontSize: '0.85rem' }} />
-                            </div>
-                            <div className="col-md-6">
-                                <label className="form-label small fw-bold">Email Address</label>
-                                <input name="email" value={formData.email} onChange={handleChange} type="email" className="form-control bg-light border-0 py-2 shadow-none" placeholder="doe@example.com" style={{ fontSize: '0.85rem' }} />
-                            </div>
-                            <div className="col-md-12">
-                                <label className="form-label small fw-bold">Estimated Quote Value ($)</label>
-                                <input name="value" value={formData.value} onChange={handleChange} type="number" className="form-control bg-light border-0 py-2 shadow-none" placeholder="Leave empty if unknown" style={{ fontSize: '0.85rem' }} />
-                            </div>
-                        </div>
-
-                        <h6 className="fw-bold mb-3" style={{ fontSize: '0.75rem', letterSpacing: '1px', color: '#34497e' }}>ADDRESS INFORMATION</h6>
-                        <div className="mb-4">
-                            <label className="form-label small fw-bold">Primary Address</label>
-                            <input 
-                                ref={addressInputRef}
-                                name="address" 
-                                value={formData.address} 
-                                onChange={handleChange} 
-                                type="text" 
-                                className="form-control bg-light border-0 py-2 shadow-none mb-3" 
-                                placeholder="Street, City, Zip" 
-                                style={{ fontSize: '0.85rem' }} 
-                            />
-                            
-                            <div className="form-check mb-3">
-                                <input className="form-check-input shadow-none" type="checkbox" id="sameAddress" checked={sameAddress} onChange={handleSameAddressToggle} />
-                                <label className="form-check-label small text-muted" htmlFor="sameAddress">Job Site is the same as Primary Address</label>
-                            </div>
-
-                            <label className="form-label small fw-bold">Job Site Address</label>
-                            <input 
-                                ref={jobAddressInputRef}
-                                name="job_address" 
-                                value={formData.job_address} 
-                                onChange={handleChange} 
-                                disabled={sameAddress} 
-                                type="text" 
-                                className="form-control bg-light border-0 py-2 shadow-none" 
-                                placeholder="Actual Work Location" 
-                                style={{ fontSize: '0.85rem' }} 
-                            />
-                        </div>
-
-                        <h6 className="fw-bold mb-3" style={{ fontSize: '0.75rem', letterSpacing: '1px', color: '#34497e' }}>LEAD SOURCE</h6>
-                        <div className="d-flex flex-wrap gap-3 mb-4">
-                            {['Website', 'Call', 'Email', 'Manual'].map(src => (
-                                <div className="form-check" key={src}>
-                                    <input className="form-check-input shadow-none" type="radio" name="source" id={src} value={src} checked={formData.source === src} onChange={handleChange} />
-                                    <label className="form-check-label small text-muted" htmlFor={src}>{src}</label>
-                                </div>
-                            ))}
-                        </div>
-
-                        <h6 className="fw-bold mb-3" style={{ fontSize: '0.75rem', letterSpacing: '1px', color: '#34497e' }}>WORK TYPES</h6>
-                        <div className="d-flex flex-wrap gap-3">
-                            {leadTypes.length > 0 ? leadTypes.map(type => (
-                                <div className="form-check" key={type.id}>
-                                    <input className="form-check-input shadow-none" type="radio" name="type" id={`type-${type.id}`} value={type.id} checked={formData.type == type.id} onChange={handleChange} />
-                                    <label className="form-check-label small text-muted" htmlFor={`type-${type.id}`}>{type.name}</label>
-                                </div>
-                            )) : <p className="text-muted small">No types defined. Go to "Project Types" to add some.</p>}
-                        </div>
-                    </div>
-
-                    <div className="modal-footer border-0 p-4 pt-0">
-                        <button type="button" className="btn btn-light px-4 py-2 fw-semibold" onClick={onClose} style={{ borderRadius: '8px' }}>Cancel</button>
-                        <button type="submit" disabled={loading} className="btn text-white px-4 py-2 fw-semibold" style={{ backgroundColor: '#34497e', border: 'none', borderRadius: '8px' }}>
-                            {loading ? 'Saving...' : 'Save Lead'}
-                        </button>
-                    </div>
-                </form>
+                </Field>
             </div>
-        </div>
+
+            <Section>Address information</Section>
+            <Field label="Primary address" htmlFor="cl-address">
+                <input
+                    id="cl-address" ref={addressInputRef} name="address" value={formData.address}
+                    onChange={handleChange} type="text" className="tgp-input" placeholder="Street, city, zip" autoComplete="off"
+                />
+            </Field>
+
+            <label className="tgp-check">
+                <input type="checkbox" checked={sameAddress} onChange={handleSameAddressToggle} />
+                Job site is the same as the primary address
+            </label>
+
+            <Field label="Job site address" htmlFor="cl-job-address">
+                <input
+                    id="cl-job-address" ref={jobAddressInputRef} name="job_address" value={formData.job_address}
+                    onChange={handleChange} disabled={sameAddress} type="text" className="tgp-input"
+                    placeholder="Actual work location" autoComplete="off"
+                />
+            </Field>
+
+            <Section>Lead source</Section>
+            <div className="tgp-pills">
+                {LEAD_SOURCES.map((src) => (
+                    <label className="tgp-pill" key={src}>
+                        <input type="radio" name="source" value={src} checked={formData.source === src} onChange={handleChange} />
+                        <span>{src}</span>
+                    </label>
+                ))}
+            </div>
+
+            <Section>Work types</Section>
+            {leadTypes.length > 0 ? (
+                <div className="tgp-pills" style={{ marginBottom: 0 }}>
+                    {leadTypes.map((type) => (
+                        <label className="tgp-pill" key={type.id}>
+                            <input type="radio" name="type" value={type.id} checked={formData.type == type.id} onChange={handleChange} />
+                            <span>{type.name}</span>
+                        </label>
+                    ))}
+                </div>
+            ) : (
+                <div className="tgp-note"><i className="bi bi-info-circle"></i><span>No types defined. Go to "Project Types" to add some.</span></div>
+            )}
+        </ModalShell>
     );
 };
 

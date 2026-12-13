@@ -1,17 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../../api/axios';
 import { notify } from '../../../utils/notifier';
+import ModalShell, { Field, Btn } from './ModalShell';
+
+const EMPTY_FORM = { name: '', email: '', phone: '', address: '' };
 
 const CreateSupplierModal = ({ show, onClose, onSupplierCreated, selectedData }) => {
     const [loading, setLoading] = useState(false);
-    const [formData, setFormData] = useState({
-        name: '',
-        email: '',
-        phone: '',
-        address: ''
-    });
+    const [formData, setFormData] = useState(EMPTY_FORM);
+    const isEdit = !!selectedData;
 
-    // Populate form if editing
+    // Populate the form when editing, reset it when adding
     useEffect(() => {
         if (selectedData) {
             setFormData({
@@ -21,112 +20,84 @@ const CreateSupplierModal = ({ show, onClose, onSupplierCreated, selectedData })
                 address: selectedData.address || ''
             });
         } else {
-            setFormData({ name: '', email: '', phone: '', address: '' });
+            setFormData(EMPTY_FORM);
         }
     }, [selectedData, show]);
 
-    if (!show) return null;
+    const setField = (key) => (e) => setFormData((prev) => ({ ...prev, [key]: e.target.value }));
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         setLoading(true);
         try {
-            if (selectedData) {
-                // EDIT MODE (PUT)
+            if (isEdit) {
                 await api.put(`/suppliers/${selectedData.id}`, formData);
-                notify.success("Supplier updated successfully!");
+                notify.success('Supplier updated successfully!');
             } else {
-                // CREATE MODE (POST)
                 await api.post('/suppliers', formData);
-                notify.success("Supplier added successfully!");
+                notify.success('Supplier added successfully!');
             }
             onSupplierCreated();
             onClose();
         } catch (err) {
-            notify.error(err.response?.data?.message || "Action failed");
+            notify.error(err.response?.data?.message || 'Action failed');
         } finally {
             setLoading(false);
         }
     };
 
     return (
-        <div className="modal d-block" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
-            <div className="modal-dialog modal-dialog-centered">
-                <div className="modal-content border-0 shadow" style={{ borderRadius: '15px' }}>
-                    <div className="modal-header border-0 pt-4 px-4">
-                        <h5 className="modal-title fw-bold">
-                            {selectedData ? 'Edit Supplier' : 'Add New Supplier'}
-                        </h5>
-                        <button type="button" className="btn-close shadow-none" onClick={onClose}></button>
-                    </div>
-                    
-                    <form onSubmit={handleSubmit}>
-                        <div className="modal-body px-4">
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold text-muted">COMPANY NAME</label>
-                                <input
-                                    type="text"
-                                    className="form-control bg-light border-0 py-2"
-                                    placeholder="e.g. ABC Glass Suppliers"
-                                    required
-                                    value={formData.name}
-                                    onChange={(e) => setFormData({...formData, name: e.target.value})}
-                                />
-                            </div>
+        <ModalShell
+            show={show}
+            onClose={onClose}
+            busy={loading}
+            size="md"
+            icon="bi-building"
+            title={isEdit ? 'Edit supplier' : 'Add new supplier'}
+            subtitle={isEdit ? 'Update the supplier details' : 'Suppliers can be used on purchase orders and pricing requests'}
+            onSubmit={handleSubmit}
+            footer={
+                <>
+                    <Btn variant="ghost" onClick={onClose} disabled={loading}>Cancel</Btn>
+                    <Btn type="submit" loading={loading}>
+                        {loading ? 'Saving...' : (isEdit ? 'Update supplier' : 'Save supplier')}
+                    </Btn>
+                </>
+            }
+        >
+            <Field label="Company name" required htmlFor="sup-name">
+                <input
+                    id="sup-name" type="text" className="tgp-input" required
+                    placeholder="e.g. ABC Glass Suppliers"
+                    value={formData.name} onChange={setField('name')}
+                />
+            </Field>
 
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold text-muted">EMAIL ADDRESS</label>
-                                <input
-                                    type="email"
-                                    className="form-control bg-light border-0 py-2"
-                                    placeholder="supplier@example.com"
-                                    required
-                                    value={formData.email}
-                                    onChange={(e) => setFormData({...formData, email: e.target.value})}
-                                />
-                            </div>
-
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold text-muted">PHONE NUMBER</label>
-                                <input
-                                    type="text"
-                                    className="form-control bg-light border-0 py-2"
-                                    placeholder="e.g. +1 (555) 000-0000"
-                                    required
-                                    value={formData.phone}
-                                    onChange={(e) => setFormData({...formData, phone: e.target.value})}
-                                />
-                            </div>
-
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold text-muted">OFFICE ADDRESS</label>
-                                <textarea
-                                    className="form-control bg-light border-0 py-2"
-                                    rows="3"
-                                    placeholder="Enter office address"
-                                    required
-                                    value={formData.address}
-                                    onChange={(e) => setFormData({...formData, address: e.target.value})}
-                                    style={{ resize: 'none' }}
-                                ></textarea>
-                            </div>
-                        </div>
-
-                        <div className="modal-footer border-0 pb-4 px-4">
-                            <button type="button" className="btn btn-light px-4" onClick={onClose}>Cancel</button>
-                            <button 
-                                type="submit" 
-                                className="btn btn-primary px-4 fw-semibold"
-                                disabled={loading}
-                                style={{ backgroundColor: '#34497e', border: 'none' }}
-                            >
-                                {loading ? 'Saving...' : (selectedData ? 'Update Supplier' : 'Save Supplier')}
-                            </button>
-                        </div>
-                    </form>
-                </div>
+            <div className="tgp-grid">
+                <Field label="Email address" required htmlFor="sup-email">
+                    <input
+                        id="sup-email" type="email" className="tgp-input" required
+                        placeholder="supplier@example.com"
+                        value={formData.email} onChange={setField('email')}
+                    />
+                </Field>
+                <Field label="Phone number" required htmlFor="sup-phone">
+                    <input
+                        id="sup-phone" type="text" className="tgp-input" required
+                        placeholder="e.g. +1 (555) 000-0000"
+                        value={formData.phone} onChange={setField('phone')}
+                    />
+                </Field>
             </div>
-        </div>
+
+            <Field label="Office address" required htmlFor="sup-address">
+                <textarea
+                    id="sup-address" className="tgp-input" rows="3" required
+                    placeholder="Enter office address"
+                    value={formData.address} onChange={setField('address')}
+                />
+            </Field>
+        </ModalShell>
     );
 };
 

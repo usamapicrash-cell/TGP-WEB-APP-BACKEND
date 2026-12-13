@@ -503,6 +503,7 @@ class AppointmentController extends Controller
                     'title'        => 'Appointment Status Updated',
                     'msg'          => "Appointment '{$appointment->title}' status changed from {$oldStatus} to {$newStatus}.",
                     'type'         => 'appointment_status',
+                    'lead_id'      => $appointment->lead_id,
                     'user_id'      => $assignedTo,
                     'from_user_id' => 0, // Who triggered it
                     'read_at'      => null,

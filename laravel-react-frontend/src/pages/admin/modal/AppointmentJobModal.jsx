@@ -1,18 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../../api/axios';
 import { toast } from 'react-hot-toast';
+import ModalShell, { Field, Btn } from './ModalShell';
+
+const EMPTY_FORM = {
+    lead_id: '',
+    title: '',
+    type: 'appointment',
+    date: '',
+    time: '',
+    status: 'scheduled'
+};
 
 const AppointmentJobModal = ({ show, onClose, onSuccess }) => {
     const [loading, setLoading] = useState(false);
     const [leads, setLeads] = useState([]);
-    const [formData, setFormData] = useState({
-        lead_id: '',
-        title: '',
-        type: 'appointment',
-        date: '',
-        time: '',
-        status: 'scheduled'
-    });
+    const [formData, setFormData] = useState(EMPTY_FORM);
 
     useEffect(() => {
         if (show) {
@@ -22,36 +25,35 @@ const AppointmentJobModal = ({ show, onClose, onSuccess }) => {
                     const leadsData = response.data.data || response.data;
                     setLeads(leadsData);
                 } catch (error) {
-                    console.error("Error fetching leads:", error);
+                    console.error('Error fetching leads:', error);
                 }
             };
             fetchLeads();
         }
     }, [show]);
 
-    if (!show) return null;
-
     const handleChange = (e) => {
-        setFormData({ ...formData, [e.target.name]: e.target.value });
+        const { name, value } = e.target;
+        setFormData((prev) => ({ ...prev, [name]: value }));
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         if (!formData.lead_id) {
-            toast.error("Please select a job first.");
+            toast.error('Please select a job first.');
             return;
         }
 
         setLoading(true);
-        const toastId = toast.loading("Scheduling...");
+        const toastId = toast.loading('Scheduling...');
         try {
-            // Aapke specification ke mutabiq leadId URL me ja raha hai
+            // The lead id is part of the URL
             const response = await api.post(`/leads/${formData.lead_id}/appointments`, formData);
-            toast.success("Appointment Scheduled!", { id: toastId });
+            toast.success('Appointment scheduled!', { id: toastId });
             if (onSuccess) onSuccess(response.data);
             onClose();
         } catch (error) {
-            const errorMsg = error.response?.data?.message || "Failed to schedule.";
+            const errorMsg = error.response?.data?.message || 'Failed to schedule.';
             toast.error(errorMsg, { id: toastId });
         } finally {
             setLoading(false);
@@ -59,123 +61,56 @@ const AppointmentJobModal = ({ show, onClose, onSuccess }) => {
     };
 
     return (
-        <div className="modal show d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050 }}>
-            <div className="modal-dialog modal-dialog-centered">
-                <div className="modal-content border-0 p-2" style={{ borderRadius: '12px', boxShadow: '0 10px 30px rgba(0,0,0,0.1)' }}>
-                    
-                    <style>{`
-                        .custom-input { border: 1px solid #eee !important; font-size: 0.85rem !important; border-radius: 8px !important; padding: 10px !important; background-color: #f8f9fa !important; }
-                        .btn-save { background-color: #2b3a67 !important; color: white !important; font-size: 0.8rem !important; font-weight: bold !important; border-radius: 8px !important; transition: opacity 0.2s; }
-                        .btn-save:disabled { opacity: 0.7; }
-                    `}</style>
+        <ModalShell
+            show={show}
+            onClose={onClose}
+            busy={loading}
+            size="md"
+            icon="bi-calendar-check"
+            title="Schedule new appointment"
+            subtitle="Assign a slot to an existing lead"
+            onSubmit={handleSubmit}
+            footer={
+                <>
+                    <Btn variant="ghost" onClick={onClose} disabled={loading}>Cancel</Btn>
+                    <Btn type="submit" loading={loading}>{loading ? 'Processing...' : 'Confirm appointment'}</Btn>
+                </>
+            }
+        >
+            <Field label="Select lead" required htmlFor="ap-lead">
+                <select id="ap-lead" name="lead_id" required className="tgp-input" value={formData.lead_id} onChange={handleChange}>
+                    <option value="">Choose a lead...</option>
+                    {leads.map((item) => (
+                        <option key={item.id} value={item.id}>
+                            #{item.lead_number} - {item.client_name || 'No name'}
+                        </option>
+                    ))}
+                </select>
+            </Field>
 
-                    <div className="modal-header border-0 pb-0">
-                        <div>
-                            <h6 className="fw-bold mb-0" style={{ color: '#1a1a1a' }}>Schedule New Appointment</h6>
-                            <small className="text-muted">Assign a slot to an existing job/lead.</small>
-                        </div>
-                        <button type="button" className="btn-close small shadow-none" onClick={onClose}></button>
-                    </div>
+            <Field label="Type" required htmlFor="ap-type">
+                <select id="ap-type" name="type" className="tgp-input" value={formData.type} onChange={handleChange}>
+                    <option value="appointment">General appointment</option>
+                </select>
+            </Field>
 
-                    <div className="modal-body">
-                        <form onSubmit={handleSubmit}>
-                            
-                            {/* Lead/Job Selection */}
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold text-secondary">Select Lead *</label>
-                                <select 
-                                    name="lead_id" 
-                                    required 
-                                    className="form-select custom-input shadow-none" 
-                                    value={formData.lead_id}
-                                    onChange={handleChange}
-                                >
-                                    <option value="">Choose a Lead...</option>
-                                    {leads.map(item => (
-                                        <option key={item.id} value={item.id || item.id}>
-                                            #{item.lead_number } - {item.client_name || 'No Name'}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
+            <Field label="Title / reason" required htmlFor="ap-title">
+                <input
+                    id="ap-title" type="text" name="title" required className="tgp-input"
+                    placeholder="e.g. Measurement or consultation"
+                    value={formData.title} onChange={handleChange}
+                />
+            </Field>
 
-                            {/* Type Selection */}
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold text-secondary">Type *</label>
-                                <select 
-                                    name="type" 
-                                    className="form-select custom-input shadow-none"
-                                    value={formData.type}
-                                    onChange={handleChange}
-                                >
-                                    <option value="appointment">General Appointment</option>
-                                </select>
-                            </div>
-
-                            {/* Title */}
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold text-secondary">Title / Reason *</label>
-                                <input 
-                                    type="text" 
-                                    name="title"
-                                    required
-                                    className="form-control custom-input shadow-none" 
-                                    placeholder="e.g. Measurement or Consultation" 
-                                    value={formData.title}
-                                    onChange={handleChange}
-                                />
-                            </div>
-
-                            {/* Date & Time Row */}
-                            <div className="row g-3 mb-4">
-                                <div className="col-6">
-                                    <label className="form-label small fw-bold text-secondary">Date *</label>
-                                    <input 
-                                        type="date" 
-                                        name="date"
-                                        required
-                                        className="form-control custom-input shadow-none" 
-                                        value={formData.date}
-                                        onChange={handleChange}
-                                    />
-                                </div>
-                                <div className="col-6">
-                                    <label className="form-label small fw-bold text-secondary">Time *</label>
-                                    <input 
-                                        type="time" 
-                                        name="time"
-                                        required
-                                        className="form-control custom-input shadow-none" 
-                                        value={formData.time}
-                                        onChange={handleChange}
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Action Buttons */}
-                            <div className="d-flex gap-2">
-                                <button 
-                                    type="button" 
-                                    className="btn btn-light flex-fill fw-bold border py-2 text-uppercase" 
-                                    onClick={onClose}
-                                    style={{ fontSize: '11px', borderRadius: '8px' }}
-                                    disabled={loading}
-                                >
-                                    Cancel
-                                </button>
-                                <button 
-                                    type="submit" 
-                                    className="btn btn-save flex-fill py-2 text-uppercase shadow-sm" 
-                                    disabled={loading}
-                                >
-                                    {loading ? 'Processing...' : 'Confirm Appointment'}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
+            <div className="tgp-grid keep">
+                <Field label="Date" required htmlFor="ap-date">
+                    <input id="ap-date" type="date" name="date" required className="tgp-input" value={formData.date} onChange={handleChange} />
+                </Field>
+                <Field label="Time" required htmlFor="ap-time">
+                    <input id="ap-time" type="time" name="time" required className="tgp-input" value={formData.time} onChange={handleChange} />
+                </Field>
             </div>
-        </div>
+        </ModalShell>
     );
 };
 

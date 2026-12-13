@@ -1,14 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { toast } from 'react-hot-toast';
 import api from '../../../api/axios';
+import ModalShell, { Field, Btn } from './ModalShell';
 
 const HelcimIframeModal = ({ isOpen, onClose, leadId, remainingBalance, onSuccess }) => {
     const [amount, setAmount] = useState(remainingBalance || 0);
     const [loading, setLoading] = useState(false);
     const [checkoutToken, setCheckoutToken] = useState(null);
 
+    // Start from the latest balance every time the modal opens
     useEffect(() => {
-        // 1. Sahi Script Load karein
+        if (isOpen) setAmount(remainingBalance || 0);
+    }, [isOpen, remainingBalance]);
+
+    useEffect(() => {
+        // 1. Load the Helcim script once
         const existingScript = document.getElementById('helcim-start-js');
         if (!existingScript) {
             const script = document.createElement('script');
@@ -19,17 +25,17 @@ const HelcimIframeModal = ({ isOpen, onClose, leadId, remainingBalance, onSucces
             document.head.appendChild(script);
         }
 
-        // 2. Payment Events ko Listen karein
+        // 2. Listen for payment events
         const handleMessage = (event) => {
             const identifier = 'helcim-pay-js-' + checkoutToken;
-            
+
             if (event.data.eventName === identifier) {
                 if (event.data.eventStatus === 'SUCCESS') {
-                    toast.success("Payment Successful!");
-                    onSuccess(JSON.parse(event.data.eventMessage)); // Success response parse karein
+                    toast.success('Payment Successful!');
+                    onSuccess(JSON.parse(event.data.eventMessage)); // parse the success response
                     onClose();
                 } else if (event.data.eventStatus === 'ABORTED') {
-                    toast.error("Transaction Failed: " + event.data.eventMessage);
+                    toast.error('Transaction Failed: ' + event.data.eventMessage);
                 }
             }
         };
@@ -40,9 +46,9 @@ const HelcimIframeModal = ({ isOpen, onClose, leadId, remainingBalance, onSucces
 
     const handleProcessPayment = async (e) => {
         e.preventDefault();
-        
+
         if (typeof window.appendHelcimPayIframe !== 'function') {
-            toast.error("Helcim Library loading... please try again in a second.");
+            toast.error('Helcim library is loading... please try again in a second.');
             return;
         }
 
@@ -52,53 +58,57 @@ const HelcimIframeModal = ({ isOpen, onClose, leadId, remainingBalance, onSucces
                 amount: parseFloat(amount)
             });
 
-            // Token nikaalein
             const token = data.checkout_token || (data.data && data.data.checkout_token);
 
             if (token) {
                 setCheckoutToken(token);
-                // 3. Sahi Function Call karein
-                window.appendHelcimPayIframe(token); 
+                window.appendHelcimPayIframe(token);
             } else {
-                toast.error("Invalid Token received from server");
+                toast.error('Invalid token received from server');
             }
         } catch (error) {
-            toast.error("Server Error while initializing payment");
+            toast.error('Server error while initializing payment');
         } finally {
             setLoading(false);
         }
     };
 
-    if (!isOpen) return null;
+    const hasBalance = remainingBalance !== undefined && remainingBalance !== null && remainingBalance !== '';
 
     return (
-        <div className="modal d-block" style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050 }}>
-            <div className="modal-dialog modal-dialog-centered">
-                <div className="modal-content border-0 shadow">
-                    <div className="modal-header border-0">
-                        <h5 className="modal-title fw-bold">Secure Payment</h5>
-                        <button type="button" className="btn-close" onClick={onClose}></button>
-                    </div>
-                    <form onSubmit={handleProcessPayment}>
-                        <div className="modal-body">
-                            <div className="mb-3">
-                                <label className="small fw-bold">Amount ($)</label>
-                                <input 
-                                    type="number" 
-                                    className="form-control shadow-none" 
-                                    value={amount} 
-                                    onChange={(e) => setAmount(e.target.value)} 
-                                    required
-                                />
-                            </div>
-                            <button type="submit" disabled={loading} className="btn btn-success w-100 fw-bold">
-                                {loading ? "PREPARING..." : "PAY NOW"}
-                            </button>
-                        </div>
-                    </form>
+        <ModalShell
+            show={isOpen}
+            onClose={onClose}
+            busy={loading}
+            size="sm"
+            icon="bi-credit-card-2-front"
+            title="Secure payment"
+            subtitle="Take a card payment now"
+            onSubmit={handleProcessPayment}
+            footer={
+                <Btn type="submit" variant="success" block loading={loading} icon="bi-lock-fill">
+                    {loading ? 'Preparing...' : 'Pay now'}
+                </Btn>
+            }
+        >
+            <Field
+                label="Amount"
+                required
+                htmlFor="hi-amount"
+                right={hasBalance ? (
+                    <button type="button" className="tgp-link" onClick={() => setAmount(remainingBalance)}>Set max</button>
+                ) : null}
+                hint={hasBalance ? `Balance remaining: $${remainingBalance}` : undefined}
+            >
+                <div className="tgp-money">
+                    <b>$</b>
+                    <input
+                        id="hi-amount" type="number" step="0.01" className="tgp-input" required
+                        value={amount} onChange={(e) => setAmount(e.target.value)}
+                    />
                 </div>
-            </div>
-        </div>
+            </Field>
+        </ModalShell>
     );
 };
 

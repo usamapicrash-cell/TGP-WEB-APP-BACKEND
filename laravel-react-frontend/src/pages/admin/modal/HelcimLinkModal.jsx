@@ -1,32 +1,31 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../../api/axios';
 import { notify } from '../../../utils/notifier';
+import ModalShell, { Field, Btn } from './ModalShell';
 
 const HelcimLinkModal = ({ isOpen, onClose, leadId, remainingBalance, onSuccess }) => {
-    // Initial amount ko balance ke barabar rakha hai
+    // The amount starts at the remaining balance
     const [amount, setAmount] = useState(remainingBalance);
     const [description, setDescription] = useState('Payment for project services');
     const [loading, setLoading] = useState(false);
 
-    // Jab bhi modal khule, latest remaining balance set ho jaye
+    // Whenever the modal opens, use the latest remaining balance
     useEffect(() => {
         if (isOpen) {
             setAmount(remainingBalance);
         }
     }, [isOpen, remainingBalance]);
 
-    if (!isOpen) return null;
-
     const handleAmountChange = (e) => {
         const val = e.target.value;
-        
-        // Agar user balance se zyada type kare
+
+        // The user typed more than the balance: reset to the maximum
         if (parseFloat(val) > parseFloat(remainingBalance)) {
             notify.error(`Amount cannot exceed the remaining balance of $${remainingBalance}`);
-            setAmount(remainingBalance); // Auto-reset to max
+            setAmount(remainingBalance);
             return;
         }
-        
+
         setAmount(val);
     };
 
@@ -35,11 +34,11 @@ const HelcimLinkModal = ({ isOpen, onClose, leadId, remainingBalance, onSuccess 
 
         // Final validation before submission
         if (amount <= 0) {
-            return notify.error("Amount must be greater than 0");
+            return notify.error('Amount must be greater than 0');
         }
 
         if (parseFloat(amount) > parseFloat(remainingBalance) + 0.01) {
-            return notify.error("Invalid amount: exceeds remaining balance");
+            return notify.error('Invalid amount: exceeds remaining balance');
         }
 
         setLoading(true);
@@ -49,75 +48,60 @@ const HelcimLinkModal = ({ isOpen, onClose, leadId, remainingBalance, onSuccess 
                 description: description
             });
 
-            notify.success("Payment link generated and sent!");
+            notify.success('Payment link generated and sent!');
             if (data.checkout_url) {
                 window.open(data.checkout_url, '_blank');
             }
             onSuccess();
             onClose();
         } catch (err) {
-            notify.error(err.response?.data?.message || "Failed to generate link");
+            notify.error(err.response?.data?.message || 'Failed to generate link');
         } finally {
             setLoading(false);
         }
     };
 
     return (
-        <div className="modal d-block" style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050 }}>
-            <div className="modal-dialog modal-dialog-centered">
-                <div className="modal-content border-0 shadow" style={{ borderRadius: '15px' }}>
-                    <div className="modal-header border-0 pb-0">
-                        <h5 className="fw-bold">Helcim Payment Link</h5>
-                        <button type="button" className="btn-close" onClick={onClose} disabled={loading}></button>
-                    </div>
-                    <form onSubmit={handleGenerateLink}>
-                        <div className="modal-body">
-                            <div className="mb-3">
-                                <label className="small fw-bold text-muted mb-1">AMOUNT TO CHARGE ($)</label>
-                                <input 
-                                    type="number" 
-                                    step="0.01"
-                                    className="form-control shadow-none" 
-                                    value={amount}
-                                    onChange={handleAmountChange}
-                                    max={remainingBalance}
-                                    required 
-                                />
-                                <div className="d-flex justify-content-between align-items-center mt-1">
-                                    <small className="text-muted">Balance remaining: <strong>${remainingBalance}</strong></small>
-                                    <small 
-                                        className="text-primary fw-bold" 
-                                        style={{ cursor: 'pointer', fontSize: '11px' }}
-                                        onClick={() => setAmount(remainingBalance)}
-                                    >
-                                        SET MAX
-                                    </small>
-                                </div>
-                            </div>
-                            <div className="mb-3">
-                                <label className="small fw-bold text-muted mb-1">DESCRIPTION</label>
-                                <textarea 
-                                    className="form-control shadow-none" 
-                                    rows="3"
-                                    value={description}
-                                    onChange={(e) => setDescription(e.target.value)}
-                                    placeholder="e.g. Deposit for Glass Installation"
-                                    required
-                                ></textarea>
-                            </div>
-                        </div>
-                        <div className="modal-footer border-0 pt-0">
-                            <button type="button" className="btn btn-light" onClick={onClose} disabled={loading}>Cancel</button>
-                            <button type="submit" className="btn btn-primary px-4" style={{ backgroundColor: '#005cc8' }} disabled={loading}>
-                                {loading ? (
-                                    <span className="spinner-border spinner-border-sm"></span>
-                                ) : 'Create & Send Link'}
-                            </button>
-                        </div>
-                    </form>
+        <ModalShell
+            show={isOpen}
+            onClose={onClose}
+            busy={loading}
+            size="md"
+            icon="bi-link-45deg"
+            title="Helcim payment link"
+            subtitle="Create a link and send it to the client"
+            onSubmit={handleGenerateLink}
+            footer={
+                <>
+                    <Btn variant="ghost" onClick={onClose} disabled={loading}>Cancel</Btn>
+                    <Btn type="submit" loading={loading} icon="bi-send">Create & send link</Btn>
+                </>
+            }
+        >
+            <Field
+                label="Amount to charge"
+                required
+                htmlFor="hl-amount"
+                right={<button type="button" className="tgp-link" onClick={() => setAmount(remainingBalance)}>Set max</button>}
+                hint={`Balance remaining: $${remainingBalance}`}
+            >
+                <div className="tgp-money">
+                    <b>$</b>
+                    <input
+                        id="hl-amount" type="number" step="0.01" className="tgp-input" required
+                        value={amount} onChange={handleAmountChange} max={remainingBalance}
+                    />
                 </div>
-            </div>
-        </div>
+            </Field>
+
+            <Field label="Description" required htmlFor="hl-desc">
+                <textarea
+                    id="hl-desc" className="tgp-input" rows="3" required
+                    placeholder="e.g. Deposit for glass installation"
+                    value={description} onChange={(e) => setDescription(e.target.value)}
+                />
+            </Field>
+        </ModalShell>
     );
 };
 
