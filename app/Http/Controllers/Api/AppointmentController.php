@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Log; // Controller ke top par import zaroori hai
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 
 class AppointmentController extends Controller
 {
@@ -206,29 +207,36 @@ class AppointmentController extends Controller
         $validated['lead_id'] = $leadId;
         $validated['type'] = 'site_visit';
         $validated['glazier_id'] = $glazierId; 
-        $appointment = Appointment::create($validated);
+
+        // Transaction: visit, token aur history teeno save hon ya koi bhi nahi.
+        // Beech mein error aaye to record DB mein nahi rahega (rollback).
+        [$appointment, $encryptedId] = DB::transaction(function () use ($validated, $lead) {
+            $appointment = Appointment::create($validated);
+            $token = $appointment->publicToken();
+
+            if ($lead->gjob) {
+                $readableDate = date('M d, Y', strtotime($appointment->date));
+                $readableTime = date('h:i A', strtotime($appointment->time));
+
+                $lead->gjob->activities()->create([
+                    'user_id'     => Auth::id(),
+                    'action'      => 'Site Visit Scheduled',
+                    'description' => "Site visit '{$appointment->title}' scheduled for {$readableDate} at {$readableTime}. Confirmation request sent to client.",
+                ]);
+            }
+
+            return [$appointment, $token];
+        });
 
         $frontendUrl = 'https://theglasspeople.com';
-        $encryptedId = $appointment->publicToken();
         $approvalLink = "{$frontendUrl}/site-visit/confirm/". $encryptedId;
 
-        // Email aur SMS call
+        // Email aur SMS sirf kamyab save ke baad
         $this->sendScheduleEmail($appointment, 'Site Visit', $approvalLink);
 
         $clientPhone = $lead->phone ?? $lead->client_phone ?? null;
         if ($clientPhone) {
             $this->sendScheduleSms($clientPhone, $appointment, $approvalLink);
-        }
-
-        if ($lead->gjob) {
-            $readableDate = date('M d, Y', strtotime($appointment->date));
-            $readableTime = date('h:i A', strtotime($appointment->time));
-
-            $lead->gjob->activities()->create([
-                'user_id'     => Auth::id(),
-                'action'      => 'Site Visit Scheduled',
-                'description' => "Site visit '{$appointment->title}' scheduled for {$readableDate} at {$readableTime}. Confirmation request sent to client.",
-            ]);
         }
 
         return response()->json([
@@ -352,29 +360,61 @@ class AppointmentController extends Controller
 
             $oldStatus = $appointment->status;
 
-            $appointment->update([
-                'title'       => $request->title,
-                'date'        => $request->date,
-                'time'        => $request->time,
-                'end_time'    => $request->end_time,
-                'status'      => $request->status,
-                'description' => $request->description,
-                'type'        => $request->type,
-                'icon'        => $request->icon ?? 'bi-chat-dots',
-                'glazier_id'  => $requestedGlazierId,
-            ]);
+            // Transaction: update, token aur history teeno save hon ya koi bhi nahi.
+            $encryptedId = DB::transaction(function () use ($request, $appointment, $requestedGlazierId, $isDateTimeChanged, $isGlazierChanged, $oldStatus) {
+                $appointment->update([
+                    'title'       => $request->title,
+                    'date'        => $request->date,
+                    'time'        => $request->time,
+                    'end_time'    => $request->end_time,
+                    'status'      => $request->status,
+                    'description' => $request->description,
+                    'type'        => $request->type,
+                    'icon'        => $request->icon ?? 'bi-chat-dots',
+                    'glazier_id'  => $requestedGlazierId,
+                ]);
 
-            // Fresh data reload (naye glazier ke saath).
-            // Pehle yahan `$appointment->load();` tha — load() ko relation ka naam chahiye,
-            // khaali call par "Too few arguments" error aata tha aur save fail ho jata tha.
-            $appointment->refresh();
-            $appointment->load('lead.gjob.activities');
+                // Fresh data reload (naye glazier ke saath).
+                // Pehle yahan `$appointment->load();` tha — load() ko relation ka naam chahiye,
+                // khaali call par "Too few arguments" error aata tha aur save fail ho jata tha.
+                $appointment->refresh();
+                $appointment->load('lead.gjob.activities');
 
-            $isStatusChanged = ($oldStatus !== $request->status);
+                $isStatusChanged = ($oldStatus !== $request->status);
+
+                $lead = $appointment->lead;
+                $token = $appointment->publicToken();
+
+                // History / Activity Log
+                if ($lead && $lead->gjob) {
+                    $changes = [];
+                    if ($isDateTimeChanged) {
+                        $newDate = date('M d, Y', strtotime($request->date));
+                        $newTime = date('h:i A', strtotime($request->time));
+                        $changes[] = "rescheduled to {$newDate} at {$newTime}";
+                    }
+                    if ($isGlazierChanged) {
+                        $changes[] = "glazier reassigned";
+                    }
+                    if ($isStatusChanged) {
+                        $changes[] = "status changed to '{$request->status}'";
+                    }
+                    if (empty($changes)) {
+                        $changes[] = "details updated";
+                    }
+
+                    $lead->gjob->activities()->create([
+                        'user_id'     => Auth::id(),
+                        'action'      => 'Site Visit Updated',
+                        'description' => "Site visit '{$appointment->title}' was " . implode(' and ', $changes) . ".",
+                    ]);
+                }
+
+                return $token;
+            });
 
             $lead = $appointment->lead;
             $frontendUrl = 'https://theglasspeople.com';
-            $encryptedId = $appointment->publicToken();
             $approvalLink = "{$frontendUrl}/site-visit/confirm/". $encryptedId;
 
             // Send notification if Date, Time or Glazier changed
@@ -389,31 +429,6 @@ class AppointmentController extends Controller
                 if ($clientPhone) {
                     $this->sendScheduleSms($clientPhone, $appointment, $approvalLink, 'rescheduled');
                 }
-            }
-
-            // History / Activity Log
-            if ($lead && $lead->gjob) {
-                $changes = [];
-                if ($isDateTimeChanged) {
-                    $newDate = date('M d, Y', strtotime($request->date));
-                    $newTime = date('h:i A', strtotime($request->time));
-                    $changes[] = "rescheduled to {$newDate} at {$newTime}";
-                }
-                if ($isGlazierChanged) {
-                    $changes[] = "glazier reassigned";
-                }
-                if ($isStatusChanged) {
-                    $changes[] = "status changed to '{$request->status}'";
-                }
-                if (empty($changes)) {
-                    $changes[] = "details updated";
-                }
-
-                $lead->gjob->activities()->create([
-                    'user_id'     => Auth::id(),
-                    'action'      => 'Site Visit Updated',
-                    'description' => "Site visit '{$appointment->title}' was " . implode(' and ', $changes) . ".",
-                ]);
             }
 
             return response()->json([
@@ -443,23 +458,26 @@ class AppointmentController extends Controller
             $dateFormatted = date('M d, Y', strtotime($appointment->date));
             $timeFormatted = date('h:i A', strtotime($appointment->time));
 
-            // Activity Log
-            if ($lead && $lead->gjob) {
-                $lead->gjob->activities()->create([
-                    'user_id'     => Auth::id(),
-                    'action'      => 'Site Visit Cancelled',
-                    'description' => "Site visit '{$title}' scheduled for {$dateFormatted} at {$timeFormatted} was deleted/cancelled.",
-                ]);
-            }
+            // Transaction: history aur delete dono hon ya koi bhi nahi
+            DB::transaction(function () use ($appointment, $lead, $title, $dateFormatted, $timeFormatted) {
+                // Activity Log
+                if ($lead && $lead->gjob) {
+                    $lead->gjob->activities()->create([
+                        'user_id'     => Auth::id(),
+                        'action'      => 'Site Visit Cancelled',
+                        'description' => "Site visit '{$title}' scheduled for {$dateFormatted} at {$timeFormatted} was deleted/cancelled.",
+                    ]);
+                }
 
-            // SMS Alert on Delete
+                $appointment->delete();
+            });
+
+            // SMS sirf kamyab delete ke baad
             $clientPhone = $lead ? ($lead->phone ?? $lead->client_phone ?? null) : null;
             if ($clientPhone) {
                 $messageText = "The Glass People: Hello {$lead->client_name}, your site visit '{$title}' on {$dateFormatted} at {$timeFormatted} has been cancelled. Contact us to reschedule. Reply STOP to opt out.";
                 $this->sendRawSms($clientPhone, $messageText);
             }
-
-            $appointment->delete();
 
             return response()->json(['message' => 'Appointment deleted successfully.'], 200);
 
@@ -616,7 +634,7 @@ class AppointmentController extends Controller
                 'customer_email' => $customerEmail,
             ]);
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error('Schedule Email Sending Error: ' . $e->getMessage());
         }
     }
