@@ -15,6 +15,8 @@ class JobMediaController extends Controller
 
     public function download($jobId, $mediaId)
     {
+        $this->authorizeJobAccess(GJob::findOrFail($jobId));
+
         $media = JobMedia::where('gjob_id', $jobId)->findOrFail($mediaId);
 
         // Verify storage file existence
@@ -32,6 +34,8 @@ class JobMediaController extends Controller
 
     public function index(GJob $job)
     {
+        $this->authorizeJobAccess($job);
+
         // GJob se linked saari media fetch karein user details ke saath
         $media = $job->media()->with('user')->latest()->get();
         
@@ -40,6 +44,8 @@ class JobMediaController extends Controller
 
     public function store(Request $request, GJob $job)
     {
+        $this->authorizeJobAccess($job);
+
         $request->validate([
             'file' => 'required|file|mimes:jpg,jpeg,png,pdf|max:10240',
             'type' => 'required' // Ye frontend se 'before' ya 'during' aayega
@@ -71,6 +77,8 @@ class JobMediaController extends Controller
 
     public function destroy(GJob $job, JobMedia $media)
     {
+        $this->authorizeJobAccess($job);
+
         // Check if media belongs to the job
         if ($media->gjob_id !== $job->id) {
             return response()->json(['message' => 'Media does not belong to this job'], 403);

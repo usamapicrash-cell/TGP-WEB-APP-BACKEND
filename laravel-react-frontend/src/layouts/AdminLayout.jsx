@@ -6,15 +6,30 @@ import api from '../api/axios';
 import { useCall } from '../context/CallingContext';
 import VoicemailPlayer from '../components/VoicemailPlayer';
 import GlobalSearch from '../components/GlobalSearch';
+import PushNotificationManager from '../components/PushNotificationManager';
+import { removePushToken } from '../utils/pushNotifications';
 
 const NAVY = '#34497e';
 const COLLAPSE_KEY = 'tgp_sidebar_collapsed';
+// Notifications jo bell open karte waqt "seen" ho gayi (is browser mein) — badge ke liye
+const NOTIF_SEEN_KEY = 'tgp_notif_seen_ids';
+const MAX_SEEN_IDS = 200;
 
 const readCollapsed = () => {
     try {
         return localStorage.getItem(COLLAPSE_KEY) === '1';
     } catch (e) {
         return false;
+    }
+};
+
+const readSeenIds = () => {
+    try {
+        const raw = localStorage.getItem(NOTIF_SEEN_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        return [];
     }
 };
 
@@ -34,6 +49,7 @@ const AdminLayout = () => {
     const [showMissedCalls, setShowMissedCalls] = useState(false);
     const [showGlobalSearch, setShowGlobalSearch] = useState(false);
     const [notifications, setNotifications] = useState([]);
+    const [seenNotifIds, setSeenNotifIds] = useState(readSeenIds);
     const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
     const [isCollapsed, setIsCollapsed] = useState(readCollapsed);
     const [faviconError, setFaviconError] = useState(false);
@@ -112,6 +128,23 @@ const AdminLayout = () => {
         } catch (e) { /* ignore */ }
     }, [isCollapsed]);
 
+    // "Seen" notification ids ko browser mein yaad rakho taaki refresh par badge wapas na aaye
+    useEffect(() => {
+        try {
+            localStorage.setItem(NOTIF_SEEN_KEY, JSON.stringify(seenNotifIds));
+        } catch (e) { /* ignore */ }
+    }, [seenNotifIds]);
+
+    // Dropdown khula ho to jitni bhi unread notifications hain (nayi aane wali bhi) unhein "seen" mark karo
+    useEffect(() => {
+        if (!showNotifications) return;
+        const unseenIds = notifications
+            .filter((n) => !n.read && !seenNotifIds.includes(n.id))
+            .map((n) => n.id);
+        if (unseenIds.length === 0) return;
+        setSeenNotifIds((prev) => Array.from(new Set([...prev, ...unseenIds])).slice(-MAX_SEEN_IDS));
+    }, [showNotifications, notifications, seenNotifIds]);
+
     useEffect(() => {
         if (!showMissedCalls) dismissSeenMissedCalls();
     }, [showMissedCalls]);
@@ -169,6 +202,8 @@ const AdminLayout = () => {
 
     const handleLogout = async () => {
         try {
+            // Is browser ka push token hatao taaki logout ke baad is device par alerts na aayen
+            await removePushToken();
             await api.post('/logout');
         } catch (err) {
             console.error("Server logout failed", err);
@@ -225,7 +260,11 @@ const AdminLayout = () => {
 
     const currentNavItem = navItems.find(item => checkIsActive(item.path));
     const pageTitle = currentNavItem ? currentNavItem.label : getFallbackTitle();
+
+    // unreadCount: asal mein unread notifications (dropdown ke blue highlight + "Mark all as read" ke liye)
     const unreadCount = notifications.filter(n => !n.read).length;
+    // badgeCount: bell par dikhne wala number — sirf wo unread jo abhi tak dropdown mein dekhi nahi gayin
+    const badgeCount = notifications.filter(n => !n.read && !seenNotifIds.includes(n.id)).length;
 
     const userNameText = typeof user?.name === 'string' && user.name.trim()
         ? user.name
@@ -259,6 +298,15 @@ const AdminLayout = () => {
 
     return (
         <div className="tgp-layout-root">
+
+            {/* FIREBASE PUSH: permission prompt, token sync, foreground toast */}
+            <PushNotificationManager
+                onIncoming={(payload) => {
+                    fetchNotifications();
+                    // Doosray components (jaise CallingContext) is event par missed calls refresh kar sakte hain
+                    window.dispatchEvent(new CustomEvent('tgp:push-incoming', { detail: payload }));
+                }}
+            />
 
             {/* MOBILE OVERLAY BACKDROP */}
             {isMobileSidebarOpen && (
@@ -326,10 +374,10 @@ const AdminLayout = () => {
                             )}
                             {section.items.map((item) => {
                                 const isActive = checkIsActive(item.path);
-                                const badgeCount =
+                                const navBadgeCount =
                                     item.path === '/admin/dialer' ? unreadMissedCount :
                                     item.path === '/admin/messages' ? chatUnread : 0;
-                                const showBadge = badgeCount > 0;
+                                const showBadge = navBadgeCount > 0;
                                 return (
                                     <Link
                                         key={item.path}
@@ -345,7 +393,7 @@ const AdminLayout = () => {
                                             <span className="tgp-nav-label">{item.label}</span>
                                         )}
                                         {showLabels && showBadge && (
-                                            <span className="tgp-nav-badge">{badgeCount > 99 ? '99+' : badgeCount}</span>
+                                            <span className="tgp-nav-badge">{navBadgeCount > 99 ? '99+' : navBadgeCount}</span>
                                         )}
                                     </Link>
                                 );
@@ -598,8 +646,8 @@ const AdminLayout = () => {
                                 }}
                             >
                                 <i className="bi bi-bell"></i>
-                                {unreadCount > 0 && (
-                                    <span className="tgp-badge" style={{ backgroundColor: NAVY }}>{unreadCount}</span>
+                                {badgeCount > 0 && (
+                                    <span className="tgp-badge" style={{ backgroundColor: NAVY }}>{badgeCount > 99 ? '99+' : badgeCount}</span>
                                 )}
                             </button>
 
@@ -643,7 +691,7 @@ const AdminLayout = () => {
                                                             <p className={`mb-0 small text-truncate ${!n.read ? 'fw-bold text-dark' : 'text-muted'}`}>{n.title}</p>
                                                             <span className="text-muted flex-shrink-0" style={{ fontSize: '0.7rem' }}>{n.time}</span>
                                                         </div>
-                                                        <p className="mb-0 text-muted small text-truncate" style={{ fontSize: '0.75rem' }}>{n.msg}</p>
+                                                        <p className="mb-0 text-muted small text-truncatew" style={{ fontSize: '0.75rem' }}>{n.msg}</p>
                                                     </div>
                                                     {!n.read && (
                                                         <div className="rounded-circle mt-2 flex-shrink-0" style={{ width: '8px', height: '8px', backgroundColor: NAVY }}></div>

@@ -55,11 +55,11 @@ class HelcimController extends Controller
 
             // Helcim API Call to get Checkout Token
             $response = Http::withHeaders([
-                'api-token' => env('HELCIM_KEY'),
+                'api-token' => config('services.helcim.key'),
                 'Accept' => 'application/json',
                 'idempotency-key' => Str::uuid()->toString(),
             ])->post('https://api.helcim.com/v2/helcim-pay/initialize', [
-                'test' => (int) env('HELCIM_TEST_MODE', 0),
+                'test' => (int) config('services.helcim.test_mode', 0),
                 'paymentType' => 'purchase',
                 'terminalOrderId' => $invoiceNum,
                 'amount' => (float) $request->amount,
@@ -290,8 +290,45 @@ class HelcimController extends Controller
         }
     }
 
+    /**
+     * Helcim webhook signature check (Standard Webhooks format).
+     * HELCIM_WEBHOOK_TOKEN = Helcim dashboard ka "Verifier Token".
+     */
+    private function helcimSignatureValid(Request $request): bool
+    {
+        $token = config('services.helcim.webhook_token');
+        if (!$token) {
+            return false;
+        }
+
+        $id        = $request->header('webhook-id');
+        $timestamp = $request->header('webhook-timestamp');
+        $sigHeader = $request->header('webhook-signature');
+
+        if (!$id || !$timestamp || !$sigHeader) {
+            return false;
+        }
+
+        $signedContent = $id . '.' . $timestamp . '.' . $request->getContent();
+        $expected = base64_encode(hash_hmac('sha256', $signedContent, base64_decode($token), true));
+
+        foreach (explode(' ', $sigHeader) as $part) {
+            [$version, $sig] = array_pad(explode(',', $part, 2), 2, null);
+            if ($version === 'v1' && $sig && hash_equals($expected, $sig)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function handleWebhook(Request $request)
     {
+        if (!$this->helcimSignatureValid($request)) {
+            Log::warning('Helcim webhook rejected: invalid signature');
+            return response()->json(['status' => 'invalid_signature'], 401);
+        }
+
         $payload = $request->all();
         Log::info('Helcim Webhook Received', $payload);
 
@@ -303,7 +340,7 @@ class HelcimController extends Controller
 
             // Fetch transaction details from Helcim API
             $response = Http::withHeaders([
-                'api-token' => env('HELCIM_KEY'),
+                'api-token' => config('services.helcim.key'),
                 'Accept' => 'application/json',
             ])->get("https://api.helcim.com/v2/card-transactions/{$transactionId}");
 
@@ -342,13 +379,6 @@ class HelcimController extends Controller
                 })
                 ->first();
 
-            // Fallback matching
-            if (!$invoice && isset($transaction['amount'])) {
-                $invoice = Invoice::where('status', 'DUE')
-                    ->where('total_amount', $transaction['amount'])
-                    ->latest('id')
-                    ->first();
-            }
 
             if (!$invoice) {
                 Log::warning('Invoice not found for transaction', [

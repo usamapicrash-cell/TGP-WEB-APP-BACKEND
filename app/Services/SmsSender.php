@@ -44,6 +44,11 @@ class SmsSender
         if (str_starts_with($url, 'http://') && !self::isLocalUrl($url)) {
             $url = 'https://' . substr($url, 7);
         }
+
+        $secret = (string) config('services.vonage.webhook_secret');
+        if ($secret !== '') {
+            $url .= (str_contains($url, '?') ? '&' : '?') . 'k=' . urlencode($secret);
+        }
         return $url;
     }
 

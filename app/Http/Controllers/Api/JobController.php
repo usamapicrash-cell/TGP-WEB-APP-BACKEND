@@ -117,6 +117,8 @@ class JobController extends Controller
     }
     public function Markedcomplete(Request $request, GJob $job)
     {
+        $this->authorizeJobAccess($job);
+
         $userId = auth()->id();
 
         // 1. Check karein agar user is waqt isi job par Clocked In hai
@@ -388,6 +390,8 @@ class JobController extends Controller
     // Update job status/description
     public function update(Request $request, GJob $job)
     {
+        $this->authorizeJobAccess($job);
+
         $data = $request->only(['title', 'work_status', 'description', 'progress', 'checklist_data']);
         
         // Checklist Log Logic: Pata lagana ke kya change hua
@@ -430,6 +434,8 @@ class JobController extends Controller
     // Update job progress (percentage)
     public function updateProgress(Request $request, GJob $job)
     {
+        $this->authorizeJobAccess($job);
+
         $request->validate([
             'progress' => 'required|numeric|min:0|max:100'
         ]);
@@ -450,6 +456,8 @@ class JobController extends Controller
 
     public function updateSchedule(Request $request, GJob $job)
     {
+        $this->authorizeJobAccess($job);
+
         $request->validate([
             'start_date' => 'nullable|date',
             'end_date' => 'nullable|date|after_or_equal:start_date',

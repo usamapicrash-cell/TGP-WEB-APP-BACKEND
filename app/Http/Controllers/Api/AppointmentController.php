@@ -17,6 +17,25 @@ use Illuminate\Support\Facades\Crypt;
 
 class AppointmentController extends Controller
 {
+    /**
+     * All appointment dates/times are entered and stored as Oregon Pacific wall-clock time.
+     * This handles PST/PDT (daylight saving) automatically.
+     */
+    private const APPOINTMENT_TIMEZONE = 'America/Los_Angeles';
+
+    /** Today's date (Y-m-d) in Oregon Pacific Time, regardless of the server timezone. */
+    private function pacificToday(): string
+    {
+        return now(self::APPOINTMENT_TIMEZONE)->toDateString();
+    }
+
+    /** True if the given Pacific date + time is earlier than the current minute in Oregon. */
+    private function isPastInPacific(string $date, string $time): bool
+    {
+        $requested = date('Y-m-d', strtotime($date)) . ' ' . date('H:i', strtotime($time));
+
+        return $requested < now(self::APPOINTMENT_TIMEZONE)->format('Y-m-d H:i');
+    }
 
     public function show($id)
     {
@@ -84,8 +103,8 @@ class AppointmentController extends Controller
         try {
             $query = Appointment::with(['lead.gjob.glazier', 'lead.gjob.glaziers', 'lead.payments']);
             
-            // Default: Aaj ki date se start hoga
-            $query->whereDate('date', '>=', now()->toDateString());
+            // Default: Oregon (Pacific) ki aaj ki date se start hoga
+            $query->whereDate('date', '>=', $this->pacificToday());
 
             // Status Filter
             if ($request->filled('status')) {
@@ -146,7 +165,7 @@ class AppointmentController extends Controller
     {
         $validated = $request->validate([
             'title'       => 'required|string|max:255',
-            'date'        => 'required|date|after_or_equal:today',
+            'date'        => 'required|date|after_or_equal:' . $this->pacificToday(),
             'time'        => 'required',
             'end_time'    => 'nullable',
             'status'      => 'required|string',
@@ -155,13 +174,10 @@ class AppointmentController extends Controller
             'glazier_id'  => 'nullable|exists:users,id',
         ]);
 
-        if ($validated['date'] === date('Y-m-d')) {
-            $currentTime = date('H:i:s');
-            if ($validated['time'] < $currentTime) {
-                return response()->json([
-                    'message' => 'Invalid Time: You cannot schedule a site visit in the past.'
-                ], 422);
-            }
+        if ($this->isPastInPacific($validated['date'], $validated['time'])) {
+            return response()->json([
+                'message' => 'Invalid Time: You cannot schedule a site visit in the past (Pacific Time).'
+            ], 422);
         }
 
         // Agar request mein glazier_id nahi aayi, toh lead ke gjob ka glazier use karein
@@ -193,7 +209,7 @@ class AppointmentController extends Controller
         $appointment = Appointment::create($validated);
 
         $frontendUrl = 'https://theglasspeople.com';
-        $encryptedId = rtrim(strtr(base64_encode($appointment->id), '+/', '-_'), '=');
+        $encryptedId = $appointment->publicToken();
         $approvalLink = "{$frontendUrl}/site-visit/confirm/". $encryptedId;
 
         // Email aur SMS call
@@ -228,17 +244,14 @@ class AppointmentController extends Controller
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'type'  => 'required|in:site_visit,appointment',
-            'date'  => 'required|date|after_or_equal:today',
+            'date'  => 'required|date|after_or_equal:' . $this->pacificToday(),
             'time'  => 'required',
         ]);
 
-        if ($validated['date'] == date('Y-m-d')) {
-            $currentTime = date('H:i:s');
-            if ($validated['time'] < $currentTime) {
-                return response()->json([
-                    'message' => 'Invalid Time: You cannot schedule an appointment in the past.'
-                ], 422);
-            }
+        if ($this->isPastInPacific($validated['date'], $validated['time'])) {
+            return response()->json([
+                'message' => 'Invalid Time: You cannot schedule an appointment in the past (Pacific Time).'
+            ], 422);
         }
 
         $lead = Lead::with('gjob')->findOrFail($leadId);
@@ -361,7 +374,7 @@ class AppointmentController extends Controller
 
             $lead = $appointment->lead;
             $frontendUrl = 'https://theglasspeople.com';
-            $encryptedId = rtrim(strtr(base64_encode($appointment->id), '+/', '-_'), '=');
+            $encryptedId = $appointment->publicToken();
             $approvalLink = "{$frontendUrl}/site-visit/confirm/". $encryptedId;
 
             // Send notification if Date, Time or Glazier changed
@@ -456,6 +469,20 @@ class AppointmentController extends Controller
                 'error'   => $e->getMessage()
             ], 500);
         }
+    }
+
+    // Customer (bina login) ke liye: token se appointment dekhna
+    public function showByToken($token)
+    {
+        $appointment = Appointment::where('public_token', $token)->firstOrFail();
+        return $this->show($appointment->id);
+    }
+
+    // Customer (bina login) ke liye: token se status badalna
+    public function updateStatusByToken(Request $request, $token)
+    {
+        $appointment = Appointment::where('public_token', $token)->firstOrFail();
+        return $this->updateStatus($request, $appointment->id);
     }
 
     public function updateStatus(Request $request, $id)

@@ -191,6 +191,8 @@ class JobChatController extends Controller
 
     public function index(Request $request, GJob $job)
     {
+        $this->authorizeJobAccess($job);
+
         $user = auth()->user();
         $glazierId = $this->resolveThreadGlazierId($request, $job);
 
@@ -215,6 +217,8 @@ class JobChatController extends Controller
 
     public function store(Request $request, GJob $job)
     {
+        $this->authorizeJobAccess($job);
+
         $request->validate([
             'message' => 'nullable|string|max:2000',
             'attachment' => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:10240',

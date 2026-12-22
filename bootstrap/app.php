@@ -24,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // 2. Register route middleware aliases
         $middleware->alias([
             'role' => CheckRole::class,
+            'vonage.webhook' => \App\Http\Middleware\VerifyVonageWebhook::class,
         ]);
 
         // 3. Register global middleware

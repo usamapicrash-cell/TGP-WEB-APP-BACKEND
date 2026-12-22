@@ -31,29 +31,29 @@ use App\Http\Controllers\Api\{
 use App\Http\Controllers\QuickBooksController;
 use Illuminate\Http\Request;
 
-Route::get('/appointments/{id}', [AppointmentController::class, 'show']);
-Route::put('/appointments/{id}/status', [AppointmentController::class, 'updateStatus']);
+// Customer confirm link (bina login, sirf random token se)
+Route::get('/appointments/confirm/{token}', [AppointmentController::class, 'showByToken'])->middleware('throttle:30,1');
+Route::put('/appointments/confirm/{token}/status', [AppointmentController::class, 'updateStatusByToken'])->middleware('throttle:10,1');
 
         
 Route::get('/quickbooks/connect', [QuickBooksController::class, 'connect']);
 Route::get('/quickbooks/callback', [QuickBooksController::class, 'callback']);
-Route::get('/quickbooks/status', [QuickBooksController::class, 'getStatus']);
-Route::post('/quickbooks/disconnect', [QuickBooksController::class, 'disconnect']);
-Route::get('/quickbooks/inventory', [QuickBooksController::class, 'getInventory']);
-Route::post('/quickbooks/create-item', [QuickBooksController::class, 'createItem']);
 
 Route::post('/payment/webhook', [HelcimController::class, 'handleWebhook']);
-Route::post('/website/lead', [LeadController::class, 'web_store']);
-Route::post('/login', [AuthController::class, 'login']);
-Route::post('/password/email', [AuthController::class, 'sendResetLinkEmail']);
-Route::post('/password/reset', [AuthController::class, 'resetPassword']);
+Route::post('/website/lead', [LeadController::class, 'web_store'])->middleware('throttle:5,1');
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+Route::post('/password/email', [AuthController::class, 'sendResetLinkEmail'])->middleware('throttle:5,1');
+Route::post('/password/reset', [AuthController::class, 'resetPassword'])->middleware('throttle:5,1');
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/notifications', [NotificationController::class, 'index']);
     Route::patch('/notifications/{id}/read', [NotificationController::class, 'markAsRead']);
     Route::post('/notifications/mark-all-read', [NotificationController::class, 'markAllRead']);
     
     Route::post('/logout', [AuthController::class, 'logout']);
-    Route::post('/users/{id}/reset-password', [UserController::class, 'resetPass']);
+    // Portal ke andar (login ke saath) appointment dekhna / status badalna
+    Route::get('/appointments/{id}', [AppointmentController::class, 'show']);
+    Route::put('/appointments/{id}/status', [AppointmentController::class, 'updateStatus']);
+
     Route::get('/user', function(Request $request) {
         return $request->user();
     });
@@ -106,6 +106,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/items/{item}', [ItemController::class, 'destroy']);
 
         Route::post('/glaziers', [UserController::class, 'createGlazier']);
+        Route::post('/users/{id}/reset-password', [UserController::class, 'resetPass']);
+
+        // QuickBooks (sirf login wale admin/executive)
+        Route::get('/quickbooks/status', [QuickBooksController::class, 'getStatus']);
+        Route::post('/quickbooks/disconnect', [QuickBooksController::class, 'disconnect']);
+        Route::get('/quickbooks/inventory', [QuickBooksController::class, 'getInventory']);
+        Route::post('/quickbooks/create-item', [QuickBooksController::class, 'createItem']);
 
         // Leads
         Route::apiResource('leads', LeadController::class);
@@ -234,6 +241,7 @@ Route::middleware('auth:sanctum')->group(function () {
     
 });
         // Yeh route Vonage Webhook ke liye hai jahan customer ke reply ayenge
+Route::middleware('vonage.webhook')->group(function () {
         Route::post('/communications/vonage/answer', [SmsCommunicationController::class, 'voiceAnswerWebhook']);
         Route::post('/communications/vonage/event', [SmsCommunicationController::class, 'voiceEventWebhook']);
         
@@ -246,3 +254,4 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/test-phone/sms', [\App\Http\Controllers\Api\TestPhoneController::class, 'sendSmsToPortal']);
         Route::post('/communications/vonage/after-connect', [SmsCommunicationController::class, 'voiceAfterConnect']);
         Route::post('/communications/vonage/recording', [SmsCommunicationController::class, 'voiceRecordingWebhook']);
+});

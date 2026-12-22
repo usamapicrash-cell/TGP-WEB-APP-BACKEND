@@ -19,7 +19,12 @@ return [
 
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => ['*'],
+    'allowed_origins' => [
+        'https://app.theglasspeople.com',
+        'https://theglasspeople.com',
+        'https://www.theglasspeople.com',
+        'http://localhost:5173',
+    ],
 
     'allowed_origins_patterns' => [],
 

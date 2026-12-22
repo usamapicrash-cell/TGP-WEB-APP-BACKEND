@@ -47,8 +47,15 @@ return [
         'sms_from' => env('VONAGE_SMS_FROM', '13159071112'), 
         'ringback_tone_url' => env('VONAGE_RINGBACK_TONE_URL'),
         'webhook_base_url' => env('VONAGE_WEBHOOK_BASE_URL'),
+        'webhook_secret' => env('VONAGE_WEBHOOK_SECRET'),
     ],
 
+
+    'helcim' => [
+        'key' => env('HELCIM_KEY'),
+        'test_mode' => env('HELCIM_TEST_MODE', 0),
+        'webhook_token' => env('HELCIM_WEBHOOK_TOKEN'),
+    ],
 
     'quickbooks' => [
         'client_id' => env('QUICKBOOKS_CLIENT_ID'),

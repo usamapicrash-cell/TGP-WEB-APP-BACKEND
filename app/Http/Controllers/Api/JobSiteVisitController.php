@@ -15,6 +15,8 @@ class JobSiteVisitController extends Controller
 {
     public function store(Request $request, GJob $job)
     {
+        $this->authorizeJobAccess($job);
+
         $request->validate([
             'visit_date' => 'required|date',
             'notes'      => 'nullable|string|max:1000'

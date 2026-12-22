@@ -566,6 +566,11 @@ class SmsCommunicationController extends Controller
         if (str_starts_with($url, 'http://') && !$this->isLocalUrl($url)) {
             $url = 'https://' . substr($url, 7);
         }
+
+        $secret = (string) config('services.vonage.webhook_secret');
+        if ($secret !== '') {
+            $url .= (str_contains($url, '?') ? '&' : '?') . 'k=' . urlencode($secret);
+        }
         return $url;
     }
 

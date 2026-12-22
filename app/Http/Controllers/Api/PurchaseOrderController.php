@@ -314,6 +314,15 @@ class PurchaseOrderController extends Controller
         $filePath = $request->file_path;
         $fileName = basename($filePath); // File ka naam nikaalne ke liye log mein dikhane ko
 
+        // 0. Sirf wohi file delete ho jo isi PO ki list mein hai
+        $allowedFiles = $request->type === 'drawing'
+            ? (is_array($po->drawing_data) ? $po->drawing_data : [])
+            : (is_array($po->attachments) ? $po->attachments : []);
+
+        if (!in_array($filePath, $allowedFiles, true)) {
+            return response()->json(['message' => 'File does not belong to this PO'], 403);
+        }
+
         // 1. Storage se file delete karein (Physical Delete)
         if (\Storage::disk('public')->exists($filePath)) {
             \Storage::disk('public')->delete($filePath);
