@@ -35,6 +35,12 @@ body {
     letter-spacing: 1px;
 }
 
+.logo {
+    width: 150px;
+    height: 72px;
+    margin-bottom: 8px;
+}
+
 .quote-title {
     font-size: 26px;
     font-weight: bold;
@@ -108,8 +114,16 @@ td {
 <!-- HEADER -->
 <div class="header">
     <div class="header-left">
-        <div class="company">THE GLASS PEOPLE</div>
-        <div>2110 NE Aloclek Dr., Suite 613, Hilsboro, Oregon 97124</div>
+        {{-- Logo: resources/images/tgp-logo-pdf.png (file na mile to company ka naam text mein aayega) --}}
+        @php
+            $logoPath = resource_path('images/tgp-logo-pdf.png');
+        @endphp
+        @if(is_file($logoPath))
+            <img class="logo" src="data:image/png;base64,{{ base64_encode(file_get_contents($logoPath)) }}" alt="The Glass People">
+        @else
+            <div class="company">THE GLASS PEOPLE</div>
+        @endif
+        <div>2110 NE Aloclek Dr., Suite 613, Hillsboro, Oregon 97124</div>
         <div>(503) 690-8481 | admin@theglasspeople.com | theglasspeople.com</div>
     </div>
 
