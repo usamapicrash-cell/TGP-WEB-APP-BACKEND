@@ -16,6 +16,20 @@ const GREEN = '#2ca01c';
 const AMBER = '#ed6a10';
 const RED = '#d52b1e';
 
+const TIMEZONE = 'America/Los_Angeles';
+
+// Oregon (Pacific) ka current date/time, browser ke timezone se koi farq nahi parta. PST/PDT auto.
+const getPacificNow = () => {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: TIMEZONE,
+        hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit'
+    }).formatToParts(new Date());
+    const v = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    return `${v.year}-${v.month}-${v.day}T${v.hour}:${v.minute}:${v.second}`;
+};
+
 const VIEWS = [
     { label: 'Day', view: 'timeGridDay' },
     { label: 'Week', view: 'timeGridWeek' },
@@ -30,9 +44,9 @@ const eventTheme = (props) => {
     return { color: BRAND_NAVY, bg: '#eef2fa' };
 };
 
-// Scroll start: abhi se 1 ghanta pehle (8am se pehle nahi)
+// Scroll start: Oregon ke abhi se 1 ghanta pehle (8am se pehle nahi)
 const getScrollTime = () => {
-    const h = Math.max(8, new Date().getHours() - 1);
+    const h = Math.max(8, Number(getPacificNow().slice(11, 13)) - 1);
     return `${String(Math.min(h, 18)).padStart(2, '0')}:00:00`;
 };
 
@@ -352,6 +366,7 @@ const AdminCalendar = ({ isCompact = false }) => {
                         slotMaxTime="20:00:00"
                         slotDuration="00:30:00"
                         scrollTime={scrollTime}
+                        now={getPacificNow} /* today highlight, Today button aur red line = Oregon time */
                         nowIndicator
                         headerToolbar={false}
                         events={events}

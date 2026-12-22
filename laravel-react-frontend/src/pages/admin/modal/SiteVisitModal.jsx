@@ -3,6 +3,20 @@ import api from '../../../api/axios';
 import { notify } from '../../../utils/notifier';
 import ModalShell, { Field, Btn } from './ModalShell';
 
+const TIMEZONE = 'America/Los_Angeles';
+
+// Oregon (Pacific) ka current date/time, browser ke timezone se koi farq nahi parta. PST/PDT auto.
+const getPacificNow = () => {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: TIMEZONE,
+        hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit'
+    }).formatToParts(new Date());
+    const v = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    return `${v.year}-${v.month}-${v.day}T${v.hour}:${v.minute}:${v.second}`;
+};
+
 const ICON_OPTIONS = [
     { label: 'General Visit', value: 'bi-geo-alt' },
     { label: 'Measurement', value: 'bi-rulers' },
@@ -15,7 +29,7 @@ const ICON_OPTIONS = [
 const buildNewVisit = () => ({
     title: '',
     type: 'site_visit',
-    date: new Date().toISOString().split('T')[0],
+    date: getPacificNow().slice(0, 10),
     time: '09:00',
     end_time: '10:00',
     status: 'scheduled',
@@ -129,15 +143,15 @@ const SiteVisitModal = ({ show, onClose, visitData, leadId, onSuccess }) => {
                 </Field>
             </div>
 
-            <Field label="Scheduled date" required htmlFor="sv-date">
+            <Field label="Scheduled date (Pacific Time)" required htmlFor="sv-date">
                 <input id="sv-date" type="date" name="date" required className="tgp-input" value={formData.date} onChange={handleChange} />
             </Field>
 
             <div className="tgp-grid keep">
-                <Field label="Start time" required htmlFor="sv-start">
+                <Field label="Start time (Pacific)" required htmlFor="sv-start">
                     <input id="sv-start" type="time" name="time" required className="tgp-input" value={formData.time} onChange={handleChange} />
                 </Field>
-                <Field label="End time" htmlFor="sv-end">
+                <Field label="End time (Pacific)" htmlFor="sv-end">
                     <input id="sv-end" type="time" name="end_time" className="tgp-input" value={formData.end_time} onChange={handleChange} />
                 </Field>
             </div>
